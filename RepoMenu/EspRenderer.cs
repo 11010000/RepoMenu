@@ -44,6 +44,19 @@ namespace RepoMenu
                 GUI.Label(new Rect(screenPos.x - 110f, y - 20f, 220f, 18f), label, _styleEspLabel);
             }
         }
+        private readonly System.Collections.Generic.Dictionary<int, Transform> _enemyBodyCache = new System.Collections.Generic.Dictionary<int, Transform>();
+
+        private Transform GetEnemyBodyTransform(Component enemy)
+        {
+            int id = enemy.GetInstanceID();
+            if (_enemyBodyCache.TryGetValue(id, out Transform cached) && cached != null)
+                return cached;
+
+            var rb = enemy.GetComponentInChildren(typeof(Rigidbody)) as Rigidbody;
+            Transform body = rb != null ? rb.transform : enemy.transform;
+            _enemyBodyCache[id] = body;
+            return body;
+        }
 
         private void DrawEspOverlay()
         {
@@ -77,7 +90,9 @@ namespace RepoMenu
                 foreach (var enemy in _cachedEnemies)
                 {
                     if (enemy == null || !enemy.gameObject.activeInHierarchy) continue;
-                    Vector3 worldPos = enemy.transform.position;
+
+                    Transform targetTr = GetEnemyBodyTransform(enemy);
+                    Vector3 worldPos = targetTr.position;
                     Vector3 sp = cam.WorldToScreenPoint(worldPos + Vector3.up * 1.0f);
                     if (sp.z <= 0.1f) continue;
 
@@ -89,6 +104,7 @@ namespace RepoMenu
                     DrawEspBox(new Vector2(sp.x, Screen.height - sp.y), w, h, _texEspEnemy, $"{eName} [{dist:F0}м]", _espTracersOn);
                 }
             }
+
 
             // 3. ESP на ценные предметы (с фильтром по цене и подсветкой ТОП-3 лута)
             if (_espItemsOn)

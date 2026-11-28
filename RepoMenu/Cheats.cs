@@ -70,6 +70,9 @@ namespace RepoMenu
 
 
         private FieldInfo _tumbleSetTimerField;
+        private FieldInfo _tumbleOverrideTimerField;
+        private FieldInfo _isTumblingField;
+        private MethodInfo _tumbleRequestMethod;
 
         private void UpdateAntiRagdoll()
         {
@@ -78,29 +81,65 @@ namespace RepoMenu
             var tumbleComp = _tumbleField.GetValue(av) as Component;
             if (tumbleComp == null) return;
 
-            if (_tumbleSetTimerField == null)
+            if (_tumbleSetTimerField == null && _tumbleRequestMethod == null)
             {
                 var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-                _tumbleSetTimerField = tumbleComp.GetType().GetField("tumbleSetTimer", flags);
+                var tType = tumbleComp.GetType();
+                _tumbleSetTimerField = tType.GetField("tumbleSetTimer", flags);
+                _tumbleOverrideTimerField = tType.GetField("tumbleOverrideTimer", flags);
+                _isTumblingField = tType.GetField("isTumbling", flags);
+                _tumbleRequestMethod = tType.GetMethod("TumbleRequest", flags);
             }
 
-            if (_tumbleSetTimerField != null && _tumbleSetTimerField.FieldType == typeof(float))
+            if (_tumbleSetTimerField != null && (float)_tumbleSetTimerField.GetValue(tumbleComp) > 0f)
+                _tumbleSetTimerField.SetValue(tumbleComp, 0f);
+
+            if (_tumbleOverrideTimerField != null && (float)_tumbleOverrideTimerField.GetValue(tumbleComp) > 0f)
+                _tumbleOverrideTimerField.SetValue(tumbleComp, 0f);
+
+            if (_isTumblingField != null && (bool)_isTumblingField.GetValue(tumbleComp))
             {
-                float tVal = (float)_tumbleSetTimerField.GetValue(tumbleComp);
-                if (tVal > 0f)
-                    _tumbleSetTimerField.SetValue(tumbleComp, 0f);
+                if (_tumbleRequestMethod != null)
+                    _tumbleRequestMethod.Invoke(tumbleComp, new object[] { false, false });
+                else
+                    _isTumblingField.SetValue(tumbleComp, false);
             }
         }
 
+        private FieldInfo _fallTimeField;
+        private FieldInfo _impactHurtTimerField;
 
         private void UpdateNoFallDamage()
         {
             var pc = PlayerController.instance;
-            if (pc != null && _fallDamageTimerField != null)
+            if (pc != null)
             {
-                _fallDamageTimerField.SetValue(pc, 0f);
+                if (_fallTimeField == null)
+                {
+                    var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    _fallTimeField = typeof(PlayerController).GetField("FallTime", flags)
+                                  ?? typeof(PlayerController).GetField("fallTime", flags);
+                }
+                if (_fallTimeField != null) _fallTimeField.SetValue(pc, 0f);
+                if (_fallDamageTimerField != null) _fallDamageTimerField.SetValue(pc, 0f);
+            }
+
+            var av = PlayerAvatar.instance;
+            if (av != null && _tumbleField != null)
+            {
+                var tumbleComp = _tumbleField.GetValue(av) as Component;
+                if (tumbleComp != null)
+                {
+                    if (_impactHurtTimerField == null)
+                    {
+                        var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                        _impactHurtTimerField = tumbleComp.GetType().GetField("impactHurtTimer", flags);
+                    }
+                    if (_impactHurtTimerField != null) _impactHurtTimerField.SetValue(tumbleComp, 0f);
+                }
             }
         }
+
 
         private void SetSuperJump(bool state)
         {
@@ -460,30 +499,52 @@ namespace RepoMenu
             PushToast("Телепорт лута", $"Собрано предметов: {count}", true);
         }
 
+        private FieldInfo _invincibleTimerField;
+        private MethodInfo _invincibleSetMethod;
+        private MethodInfo _healMethod;
+
         private void UpdateGodMode()
         {
             var av = PlayerAvatar.instance;
             if (av == null) return;
+
             Component healthComp = null;
             if (_playerHealthCompField != null)
                 healthComp = _playerHealthCompField.GetValue(av) as Component;
             if (healthComp == null && _playerHealthType != null)
                 healthComp = av.GetComponent(_playerHealthType) ?? av.GetComponentInChildren(_playerHealthType);
-            if (healthComp != null && _healthField != null)
+            if (healthComp == null) return;
+
+            if (_invincibleTimerField == null && _invincibleSetMethod == null)
+            {
+                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                var hType = healthComp.GetType();
+                _invincibleTimerField = hType.GetField("invincibleTimer", flags);
+                _invincibleSetMethod = hType.GetMethod("InvincibleSet", flags);
+                _healMethod = hType.GetMethod("Heal", flags);
+            }
+
+            if (_invincibleTimerField != null)
+                _invincibleTimerField.SetValue(healthComp, 1.0f);
+            else if (_invincibleSetMethod != null)
+                _invincibleSetMethod.Invoke(healthComp, new object[] { 1.0f });
+
+            if (_healthField != null)
             {
                 int maxHp = 100;
-                if (_maxHealthField != null)
+                if (_maxHealthField != null && _maxHealthField.GetValue(healthComp) is int mInt && mInt > 0)
+                    maxHp = mInt;
+
+                if (_healthField.GetValue(healthComp) is int curInt && curInt < maxHp)
                 {
-                    object mVal = _maxHealthField.GetValue(healthComp);
-                    if (mVal is int mInt && mInt > 0) maxHp = mInt;
-                }
-                object curVal = _healthField.GetValue(healthComp);
-                if (curVal is int curInt && curInt < maxHp)
-                {
-                    _healthField.SetValue(healthComp, maxHp);
+                    if (_healMethod != null)
+                        _healMethod.Invoke(healthComp, new object[] { maxHp - curInt, false });
+                    else
+                        _healthField.SetValue(healthComp, maxHp);
                 }
             }
         }
+
         private void SetSpeedHack(bool state)
         {
             _speedHackOn = state;
