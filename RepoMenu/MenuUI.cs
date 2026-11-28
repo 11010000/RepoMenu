@@ -410,13 +410,16 @@ namespace RepoMenu
                     GUI.EndGroup();
                 }
             }
+
             // 4. Всплывающие уведомления
             DrawToastsOverlay();
-            if (_menuAnimAlpha <= 0.01f) return;
-            Color prevColor = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, _menuAnimAlpha);
-            // 5. Затемнение фона + блокировщик кликов по игре
-            Rect fullScreen = new Rect(0, 0, Screen.width, Screen.height);
+
+            if (!_splashFinished)
+            {
+                DrawSplashScreen();
+                return;
+            }
+
             GUI.DrawTexture(fullScreen, _texBackdrop);
             if (_isOpen)
                 GUI.Button(fullScreen, GUIContent.none, GUIStyle.none);
@@ -902,23 +905,63 @@ namespace RepoMenu
                     Rect cRect = new Rect(14 + i * (cBtnW + 4f), 284f, cBtnW, 24f);
                     bool selected = (_accentColorIndex == i);
                     GUI.DrawTexture(cRect, selected ? _texCursor : _texBorder);
-                    Texture2D swatch = MakeTex(AccentColors.ElementAt(i));
-                    GUI.DrawTexture(new Rect(cRect.x + 2, cRect.y + 2, cRect.width - 4, cRect.height - 4), swatch);
-                    UnityEngine.Object.Destroy(swatch);
-                    if (GUI.Button(cRect, GUIContent.none, GUIStyle.none))
+                    if (DrawStyledButton(new Rect(14, 320, w - 28, 28), "Обновить список лута для спавна"))
                     {
-                        _accentColorIndex = i;
-                        RebuildDynamicTextures();
-                        MarkConfigDirty();
-                        PushToast("Цвет меню", AccentNames.ElementAt(i), true);
+                        RefreshSpawnPrefabsList();
                     }
                 }
-                if (DrawStyledButton(new Rect(14, 320, w - 28, 28), "Обновить список лута для спавна"))
-                {
-                    RefreshSpawnPrefabsList();
-                }
+                GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
             }
-            GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
+
+        private void DrawSplashScreen()
+        {
+            float progress = Mathf.Clamp01(1f - (_splashTimer / SplashDuration));
+            float fade = _splashTimer < 0.4f ? Mathf.Clamp01(_splashTimer / 0.4f) : Mathf.Clamp01(progress * 5f);
+
+            Color prevCol = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, fade);
+
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), _texBackdrop);
+
+            float boxW = 360f;
+            float boxH = 145f;
+            float x = (Screen.width - boxW) * 0.5f;
+            float y = (Screen.height - boxH) * 0.5f;
+
+            GUI.DrawTexture(new Rect(x, y, boxW, boxH), _texBorder);
+            GUI.DrawTexture(new Rect(x + 1, y + 1, boxW - 2, boxH - 2), _texBgCard);
+            GUI.DrawTexture(new Rect(x + 1, y + 1, boxW - 2, 3f), _texCoverAccent);
+
+            var titleStyle = new GUIStyle(_styleBrand) { fontSize = 22, alignment = TextAnchor.MiddleCenter };
+            GUI.Label(new Rect(x, y + 18f, boxW, 30f), "REPO MENU", titleStyle);
+
+            var subStyle = new GUIStyle(_styleSectionLabel) { fontSize = 10, alignment = TextAnchor.MiddleCenter };
+            GUI.Label(new Rect(x, y + 46f, boxW, 18f), "CUSTOM MOD CLIENT  •  VERSION 4.1", subStyle);
+
+            string stageText = progress < 0.35f ? "Инициализация ядра и рефлексии..."
+                             : progress < 0.75f ? "Загрузка модулей ESP и защиты..."
+                             : "Готово к работе!";
+
+            var stageStyle = new GUIStyle(_styleTrackSub) { alignment = TextAnchor.MiddleCenter };
+            GUI.Label(new Rect(x + 20f, y + 72f, boxW - 40f, 18f), stageText, stageStyle);
+
+            Rect barBg = new Rect(x + 28f, y + 96f, boxW - 56f, 6f);
+            GUI.DrawTexture(barBg, _texSliderTrack);
+            GUI.DrawTexture(new Rect(barBg.x, barBg.y, barBg.width * progress, barBg.height), _texCoverAccent);
+
+            var hintStyle = new GUIStyle(_styleStatus) { fontSize = 10, alignment = TextAnchor.MiddleCenter };
+            GUI.Label(new Rect(x, y + 112f, boxW, 20f), "Нажмите [INSERT] для открытия меню", hintStyle);
+
+            GUI.color = prevCol;
         }
     }
 }
+
+GUI.DrawTexture(new Rect(barBg.x, barBg.y, barBg.width * progress, barBg.height), _texCoverAccent);
+
+            var hintStyle = new GUIStyle(_styleStatus) { fontSize = 10, alignment = TextAnchor.MiddleCenter };
+            GUI.Label(new Rect(x, y + 112f, boxW, 20f), "Нажмите [INSERT] для открытия меню", hintStyle);
+
+            GUI.color = prevCol;
+        }
+    }

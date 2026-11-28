@@ -28,9 +28,13 @@ namespace RepoMenu
     {
         // Состояние меню, анимация и тема
         private bool _isOpen = true;
+        private bool _isOpen = true;
         private float _menuAnimAlpha = 1f;
+        private float _splashTimer = 2.8f;
+        private const float SplashDuration = 2.8f;
+        private bool _splashFinished = false;
         private string _statusMessage = "Готово";
-        private float _menuOpacity = 0.96f;
+
         private int _accentColorIndex = 0;
 
         // Переключатели функций (Игрок)
@@ -371,75 +375,21 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
             _binds["ping_zero"] = KeyCode.F8;
             _binds["noclip"] = KeyCode.F9;
             _binds["hadset_sit"] = KeyCode.F5;
-            _binds["grenade_boom"] = KeyCode.F6;
-            _binds["tp_lobby"] = KeyCode.F7;
-        }
-        private void SaveBinds()
+                    private KeyCode GetBind(string id)
         {
-            try
-            {
-                var lines = new List<string>();
+            return _binds.TryGetValue(id, out var kc) ? kc : KeyCode.None;
+        }
 
-                foreach (var kv in _binds)
-                    lines.Add($"{kv.Key}={kv.Value}");
-                File.WriteAllLines(_bindConfigPath, lines.ToArray());
-            }
-            catch { }
-        }
-        private void LoadBinds()
-        {
-            try
-            {
-                if (!File.Exists(_bindConfigPath)) return;
-                foreach (var line in File.ReadAllLines(_bindConfigPath))
-                {
-                    int eq = line.IndexOf('=');
-                    if (eq <= 0) continue;
-                    string k = line.Substring(0, eq).Trim();
-                    string v = line.Substring(eq + 1).Trim();
-                    if (Enum.TryParse(v, out KeyCode kc))
-                        _binds[k] = kc;
-                }
-            }
-            catch { }
-        }
-        private KeyCode GetBind(string id) => _binds.TryGetValue(id, out var kc) ? kc : KeyCode.None;
         private string GetBindLabel(string id)
         {
             if (_bindingTargetId == id) return "...";
             KeyCode kc = GetBind(id);
             return kc == KeyCode.None ? "" : kc.ToString();
         }
+
         private void ExecuteActionById(string id)
-        {
-            switch (id)
-            {
-                case "ping_zero": SetPingZero(!_pingZeroOn); break;
-                case "patch_share": _patchShareOn = !_patchShareOn; MarkConfigDirty(); PushToast("SharePermissions", _patchShareOn ? "Вкл" : "Выкл", _patchShareOn); break;
-                case "god_mode": _godModeOn = !_godModeOn; MarkConfigDirty(); PushToast("Бессмертие", _godModeOn ? "Вкл" : "Выкл", _godModeOn); break;
-                case "inf_stamina": _infStaminaOn = !_infStaminaOn; MarkConfigDirty(); PushToast("Беск. стамина", _infStaminaOn ? "Вкл" : "Выкл", _infStaminaOn); break;
-                case "speed_hack": SetSpeedHack(!_speedHackOn); break;
-                case "super_jump": SetSuperJump(!_superJumpOn); break;
-                case "no_fall": _noFallDamageOn = !_noFallDamageOn; MarkConfigDirty(); PushToast("Без урона от падения", _noFallDamageOn ? "Вкл" : "Выкл", _noFallDamageOn); break;
-                case "anti_ragdoll": _antiRagdollOn = !_antiRagdollOn; MarkConfigDirty(); PushToast("Anti-Ragdoll", _antiRagdollOn ? "Вкл" : "Выкл", _antiRagdollOn); break;
-                case "inf_battery": _infBatteryOn = !_infBatteryOn; MarkConfigDirty(); PushToast("Беск. батарея", _infBatteryOn ? "Вкл" : "Выкл", _infBatteryOn); break;
-                case "super_grab": SetSuperGrab(!_superGrabOn); break;
-                case "custom_fov": SetCustomFov(!_customFovOn); break;
-                case "no_shake": _noShakeOn = !_noShakeOn; MarkConfigDirty(); PushToast("Без тряски", _noShakeOn ? "Вкл" : "Выкл", _noShakeOn); break;
-                case "noclip": SetNoclip(!_noclipOn); break;
-                case "esp_players": _espPlayersOn = !_espPlayersOn; MarkConfigDirty(); PushToast("ESP Игроки", _espPlayersOn ? "Вкл" : "Выкл", _espPlayersOn); break;
-                case "hadset_bypass": _hadsetBypassOn = !_hadsetBypassOn; MarkConfigDirty(); PushToast("Hadset Bypass", _hadsetBypassOn ? "Вкл" : "Выкл", _hadsetBypassOn); break;
-                case "hadset_sit": RunHadsetSit(); break;
-                case "no_fog": SetNoFog(!_noFogOn); break;
-                case "fullbright": SetFullbright(!_fullbrightOn); break;
-                case "unbreakable": SetUnbreakableLoot(!_unbreakableLootOn); break;
-                case "enemy_alert": _enemyAlertOn = !_enemyAlertOn; MarkConfigDirty(); PushToast("Радар монстров", _enemyAlertOn ? "Вкл" : "Выкл", _enemyAlertOn); break;
-                case "esp_enemies": _espEnemiesOn = !_espEnemiesOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Враги", _espEnemiesOn ? "Вкл" : "Выкл", _espEnemiesOn); break;
-                case "esp_items": _espItemsOn = !_espItemsOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Предметы", _espItemsOn ? "Вкл" : "Выкл", _espItemsOn); break;
-                case "esp_extract": _espExtractionOn = !_espExtractionOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Точки сдачи", _espExtractionOn ? "Вкл" : "Выкл", _espExtractionOn); break;
-                case "esp_tracers": _espTracersOn = !_espTracersOn; MarkConfigDirty(); PushToast("Линии-трейсеры", _espTracersOn ? "Вкл" : "Выкл", _espTracersOn); break;
-                case "esp_toploot": _espTopLootOn = !_espTopLootOn; MarkConfigDirty(); PushToast("Подсветка ТОП-лута", _espTopLootOn ? "Вкл" : "Выкл", _espTopLootOn); break;
-                case "freeze_enemies": SetFreezeEnemies(!_freezeEnemiesOn); break;
+
+
                 case "tp_items": RunTeleportAllItems(); break;
                 case "spawn_item": RunSpawnSelectedItem(); break;
                 case "add_money": RunAddMoney(10000); break;
