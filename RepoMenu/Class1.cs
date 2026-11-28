@@ -1,0 +1,736 @@
+﻿using BepInEx;
+using Photon.Pun;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using UnityEngine;
+
+namespace RepoMenu
+{
+    [BepInPlugin("com.custom.repomenu", "Repo Mod Menu", "4.0.0")]
+    public class Plugin : BaseUnityPlugin
+    {
+        private void Awake()
+        {
+            Logger.LogInfo("RepoModMenu v4.0 загружен!");
+            var host = new GameObject("RepoModMenuHost");
+            host.hideFlags = HideFlags.HideAndDontSave;
+            host.AddComponent(typeof(MenuController));
+            UnityEngine.Object.DontDestroyOnLoad(host);
+        }
+    }
+
+    public partial class MenuController : MonoBehaviour
+    {
+        // Состояние меню, анимация и тема
+        private bool _isOpen = true;
+        private float _menuAnimAlpha = 1f;
+        private string _statusMessage = "Готово";
+        private float _menuOpacity = 0.96f;
+        private int _accentColorIndex = 0;
+
+        // Переключатели функций (Игрок)
+        private bool _hadsetBypassOn = false;
+        private bool _patchShareOn = false;
+        private bool _pingZeroOn = false;
+        private bool _infStaminaOn = false;
+        private bool _noclipOn = false;
+        private bool _godModeOn = false;
+        private bool _speedHackOn = false;
+        private bool _superGrabOn = false;
+        private bool _superJumpOn = false;
+        private bool _noFallDamageOn = false;
+        private bool _antiRagdollOn = false;
+        private bool _infBatteryOn = false;
+        private bool _customFovOn = false;
+        private bool _noShakeOn = false;
+
+        // Переключатели функций (Мир и Визуал)
+        private bool _freezeEnemiesOn = false;
+        private bool _unbreakableLootOn = false;
+        private bool _fullbrightOn = false;
+        private bool _noFogOn = false;
+        private bool _enemyAlertOn = true;
+
+        // Переключатели ESP
+        private bool _espPlayersOn = false;
+        private bool _espEnemiesOn = false;
+        private bool _espItemsOn = false;
+        private bool _espExtractionOn = false;
+        private bool _espTracersOn = false;
+        private bool _espTopLootOn = true;
+        private float _minItemValueFilter = 0f;
+
+        // Значения ползунков
+        private float _speedMultiplier = 2.0f;
+        private float _jumpMultiplier = 1.8f;
+        private float _grabRangeValue = 25f;
+        private float _fovValue = 90f;
+        private float _origFov = -1f;
+
+        // Счётчик FPS
+        private float _fpsTimer = 0f;
+        private int _fpsFrames = 0;
+        private int _currentFps = 0;
+
+        // Всплывающие уведомления (Toasts)
+        private class ToastItem
+        {
+            public string Title;
+            public string Subtitle;
+            public float Timer;
+            public float MaxTime;
+            public bool IsPositive;
+        }
+        private readonly List<ToastItem> _toasts = new List<ToastItem>();
+
+        // Система биндов и конфига
+        private readonly Dictionary<string, KeyCode> _binds = new Dictionary<string, KeyCode>();
+        private string _bindingTargetId = null;
+        private string _bindConfigPath;
+        private string _mainConfigPath;
+        private float _configSaveTimer = 0f;
+        private bool _configDirty = false;
+
+        // Кэш объектов сцены
+        private float _cacheTimer = 0f;
+        private readonly List<Component> _cachedEnemies = new List<Component>();
+        private readonly List<Component> _cachedItems = new List<Component>();
+        private readonly List<Component> _cachedExtractions = new List<Component>();
+        private readonly HashSet<int> _topLootIds = new HashSet<int>();
+        private readonly Dictionary<int, float> _lockedItemValues = new Dictionary<int, float>();
+        private readonly Dictionary<int, Vector3> _frozenEnemyPositions = new Dictionary<int, Vector3>();
+        private PlayerAvatar[] _cachedAvatars = Array.Empty<PlayerAvatar>();
+
+        // Префабы спавна и предупреждение об опасности
+        private readonly List<string> _spawnPrefabs = new List<string>();
+        private readonly Dictionary<string, GameObject> _spawnPrefabMap = new Dictionary<string, GameObject>();
+        private int _selectedSpawnIdx = 0;
+        private float _nearestEnemyDist = 999f;
+
+        // Типы и поля рефлексии
+        private Type _enemyType;
+        private Type _valuableType;
+        private Type _extractionType;
+        private Type _itemBatteryType;
+        private FieldInfo _valuableDollarField;
+        private FieldInfo _valuableDollarOrigField;
+        private FieldInfo _batteryLifeField;
+
+        private FieldInfo _hostInstalledField;
+        private FieldInfo _hostPromptField;
+        private MethodInfo _handleCarryMethod;
+        private MethodInfo _sendEventMethod;
+        private Type _carryFriendType;
+
+        private FieldInfo _voicePingField;
+        private FieldInfo _playerPingField;
+        private FieldInfo _pingTimerField;
+        private FieldInfo _isLocalField;
+        private FieldInfo _playerNameField;
+
+        private FieldInfo _clientPosField;
+        private FieldInfo _clientPosCurField;
+
+        private FieldInfo _energyCurrentField;
+        private FieldInfo _energyStartField;
+        private FieldInfo _sprintDrainField;
+
+        private Type _playerHealthType;
+        private FieldInfo _healthField;
+        private FieldInfo _maxHealthField;
+        private FieldInfo _playerHealthCompField;
+
+        private FieldInfo _moveSpeedField;
+        private FieldInfo _sprintSpeedField;
+        private FieldInfo _crouchSpeedField;
+        private FieldInfo _jumpForceField;
+        private FieldInfo _fallDamageTimerField;
+        private FieldInfo _tumbleField;
+        private float _origMoveSpeed = -1f;
+        private float _origSprintSpeed = -1f;
+        private float _origCrouchSpeed = -1f;
+        private float _origJumpForce = -1f;
+
+        private Type _physGrabberType;
+        private FieldInfo _physGrabberInstField;
+        private FieldInfo _grabRangeField;
+        private FieldInfo _grabStrengthField;
+        private FieldInfo _grabForceField;
+        private float _origGrabRange = -1f;
+        private float _origGrabStrength = -1f;
+
+        private Type _cameraZoomType;
+        private FieldInfo _camZoomInstField;
+        private FieldInfo _zoomCurrentField;
+        private FieldInfo _zoomDefaultField;
+        private FieldInfo _zoomPrevField;
+        private float _origZoomDefault = -1f;
+
+        private Type _cameraShakeType;
+        private FieldInfo _camShakeInstField;
+        private FieldInfo _shakeStrengthField;
+
+        private Type _envDirectorType;
+        private FieldInfo _envInstField;
+        private FieldInfo _fogStartField;
+        private FieldInfo _fogEndField;
+        private bool _origFogSaved = false;
+        private bool _origFogEnabled = true;
+        private float _origFogDensity = 0.05f;
+        private float _origFogStart = 0f;
+        private float _origFogEnd = 40f;
+
+        private Light _fullbrightLight;
+        private MethodInfo _grenadeTickStartMethod;
+        private FieldInfo _inputDisableTimerField;
+        private Type _cameraAimType;
+        private FieldInfo _camAimDisableTimerField;
+
+        // SharePermissions кэш
+        private bool _shareReflectionInited = false;
+        private PropertyInfo _localIdProp;
+        private PropertyInfo _modsInstProp;
+        private MethodInfo _addModMethod;
+        private MethodInfo _authMethod;
+        private PropertyInfo _capsCurProp;
+        private PropertyInfo _capsToldProp;
+        private object _allCapsVal;
+        private Type _hostCapsType;
+
+        private void Start()
+        {
+            _topBarRect = new Rect((Screen.width - 660f) * 0.5f, 18f, 660f, 34f);
+            _activeListRect = new Rect(Screen.width - 235f, 18f, 215f, 100f);
+
+            _bindConfigPath = Path.Combine(Paths.ConfigPath, "RepoMenuBinds.cfg");
+            _mainConfigPath = Path.Combine(Paths.ConfigPath, "RepoMenuConfig.cfg");
+
+            InitDefaultBinds();
+            LoadBinds();
+            LoadMainConfig();
+            InitReflectionCache();
+            RefreshSpawnPrefabsList();
+            StartMediaWatcher();
+        }
+
+        private void OnDestroy()
+        {
+            SaveMainConfig();
+            if (_fullbrightLight != null) UnityEngine.Object.Destroy(_fullbrightLight.gameObject);
+            StopMediaWatcher();
+        }
+
+        private void MarkConfigDirty()
+        {
+            _configDirty = true;
+            _configSaveTimer = 1.5f;
+        }
+
+        private void SaveMainConfig()
+        {
+            try
+            {
+                var ic = CultureInfo.InvariantCulture;
+                var lines = new List<string>
+                {
+                    $"opacity={_menuOpacity.ToString(ic)}",
+                    $"accent={_accentColorIndex}",
+                    $"god_mode={_godModeOn}",
+                    $"inf_stamina={_infStaminaOn}",
+                    $"speed_hack={_speedHackOn}",
+                    $"speed_mult={_speedMultiplier.ToString(ic)}",
+                    $"super_jump={_superJumpOn}",
+                    $"jump_mult={_jumpMultiplier.ToString(ic)}",
+                    $"no_fall={_noFallDamageOn}",
+                    $"anti_ragdoll={_antiRagdollOn}",
+                    $"inf_battery={_infBatteryOn}",
+                    $"super_grab={_superGrabOn}",
+                    $"grab_range={_grabRangeValue.ToString(ic)}",
+                    $"custom_fov={_customFovOn}",
+                    $"fov_val={_fovValue.ToString(ic)}",
+                    $"no_fog={_noFogOn}",
+                    $"fullbright={_fullbrightOn}",
+                    $"no_shake={_noShakeOn}",
+                    $"unbreakable={_unbreakableLootOn}",
+                    $"enemy_alert={_enemyAlertOn}",
+                    $"ping_zero={_pingZeroOn}",
+                    $"patch_share={_patchShareOn}",
+                    $"hadset_bypass={_hadsetBypassOn}",
+$"esp_players={_espPlayersOn}",
+$"esp_enemies={_espEnemiesOn}",
+$"esp_items={_espItemsOn}",
+$"esp_extract={_espExtractionOn}",
+$"esp_tracers={_espTracersOn}",
+$"esp_toploot={_espTopLootOn}",
+$"min_val={_minItemValueFilter.ToString(ic)}",
+$"top_bar={_topBarRect.x.ToString(ic)}|{_topBarRect.y.ToString(ic)}",
+$"col1={_col1Rect.x.ToString(ic)}|{_col1Rect.y.ToString(ic)}|{_col1Collapsed}",
+$"col2={_col2Rect.x.ToString(ic)}|{_col2Rect.y.ToString(ic)}|{_col2Collapsed}",
+$"col3={_col3Rect.x.ToString(ic)}|{_col3Rect.y.ToString(ic)}|{_col3Collapsed}",
+$"col4={_col4Rect.x.ToString(ic)}|{_col4Rect.y.ToString(ic)}|{_col4Collapsed}",
+$"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
+};
+                File.WriteAllLines(_mainConfigPath, lines.ToArray());
+                _configDirty = false;
+            }
+            catch { }
+        }
+        private void LoadMainConfig()
+        {
+            try
+            {
+                if (!File.Exists(_mainConfigPath)) return;
+                var ic = CultureInfo.InvariantCulture;
+                foreach (var line in File.ReadAllLines(_mainConfigPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string key = line.Substring(0, eq).Trim();
+                    string val = line.Substring(eq + 1).Trim();
+                    switch (key)
+                    {
+                        case "opacity": float.TryParse(val, NumberStyles.Float, ic, out _menuOpacity); break;
+                        case "accent": int.TryParse(val, out _accentColorIndex); break;
+                        case "god_mode": bool.TryParse(val, out _godModeOn); break;
+                        case "inf_stamina": bool.TryParse(val, out _infStaminaOn); break;
+                        case "speed_hack": bool.TryParse(val, out _speedHackOn); break;
+                        case "speed_mult": float.TryParse(val, NumberStyles.Float, ic, out _speedMultiplier); break;
+                        case "super_jump": bool.TryParse(val, out _superJumpOn); break;
+                        case "jump_mult": float.TryParse(val, NumberStyles.Float, ic, out _jumpMultiplier); break;
+                        case "no_fall": bool.TryParse(val, out _noFallDamageOn); break;
+                        case "anti_ragdoll": bool.TryParse(val, out _antiRagdollOn); break;
+                        case "inf_battery": bool.TryParse(val, out _infBatteryOn); break;
+                        case "super_grab": bool.TryParse(val, out _superGrabOn); break;
+                        case "grab_range": float.TryParse(val, NumberStyles.Float, ic, out _grabRangeValue); break;
+                        case "custom_fov": bool.TryParse(val, out _customFovOn); break;
+                        case "fov_val": float.TryParse(val, NumberStyles.Float, ic, out _fovValue); break;
+                        case "no_fog": bool.TryParse(val, out _noFogOn); break;
+                        case "fullbright": bool.TryParse(val, out _fullbrightOn); break;
+                        case "no_shake": bool.TryParse(val, out _noShakeOn); break;
+                        case "unbreakable": bool.TryParse(val, out _unbreakableLootOn); break;
+                        case "enemy_alert": bool.TryParse(val, out _enemyAlertOn); break;
+                        case "ping_zero": bool.TryParse(val, out _pingZeroOn); break;
+                        case "patch_share": bool.TryParse(val, out _patchShareOn); break;
+                        case "hadset_bypass": bool.TryParse(val, out _hadsetBypassOn); break;
+                        case "esp_players": bool.TryParse(val, out _espPlayersOn); break;
+                        case "esp_enemies": bool.TryParse(val, out _espEnemiesOn); break;
+                        case "esp_items": bool.TryParse(val, out _espItemsOn); break;
+                        case "esp_extract": bool.TryParse(val, out _espExtractionOn); break;
+                        case "esp_tracers": bool.TryParse(val, out _espTracersOn); break;
+                        case "esp_toploot": bool.TryParse(val, out _espTopLootOn); break;
+                        case "min_val": float.TryParse(val, NumberStyles.Float, ic, out _minItemValueFilter); break;
+                        case "top_bar": ParseWindowPos(val, ref _topBarRect, out _); break;
+                        case "col1": ParseWindowPos(val, ref _col1Rect, out _col1Collapsed); break;
+                        case "col2": ParseWindowPos(val, ref _col2Rect, out _col2Collapsed); break;
+                        case "col3": ParseWindowPos(val, ref _col3Rect, out _col3Collapsed); break;
+                        case "col4": ParseWindowPos(val, ref _col4Rect, out _col4Collapsed); break;
+                        case "active_hud": ParseWindowPos(val, ref _activeListRect, out _); break;
+                    }
+                }
+            }
+            catch { }
+        }
+        private void ParseWindowPos(string raw, ref Rect targetRect, out bool collapsed)
+        {
+            collapsed = false;
+            var ic = CultureInfo.InvariantCulture;
+            var tokens = raw.Split('|');
+            if (tokens.Length >= 2)
+            {
+                if (float.TryParse(tokens.FirstOrDefault(), NumberStyles.Float, ic, out float x))
+                    targetRect.x = Mathf.Clamp(x, 0f, Mathf.Max(100f, Screen.width - 100f));
+                if (float.TryParse(tokens.Skip(1).FirstOrDefault(), NumberStyles.Float, ic, out float y))
+                    targetRect.y = Mathf.Clamp(y, 0f, Mathf.Max(100f, Screen.height - 50f));
+            }
+            if (tokens.Length >= 3)
+            {
+                bool.TryParse(tokens.Skip(2).FirstOrDefault(), out collapsed);
+            }
+        }
+        private void PushToast(string title, string subtitle, bool positive = true)
+        {
+            _statusMessage = $"{title}: {subtitle}";
+            _toasts.Add(new ToastItem
+            {
+                Title = title,
+                Subtitle = subtitle,
+                Timer = 3.0f,
+                MaxTime = 3.0f,
+                IsPositive = positive
+            });
+            if (_toasts.Count > 5)
+                _toasts.RemoveAt(0);
+        }
+        private void InitDefaultBinds()
+        {
+            _binds["ping_zero"] = KeyCode.F8;
+            _binds["noclip"] = KeyCode.F9;
+            _binds["hadset_sit"] = KeyCode.F5;
+            _binds["grenade_boom"] = KeyCode.F6;
+            _binds["tp_lobby"] = KeyCode.F7;
+        }
+        private void SaveBinds()
+        {
+            try
+            {
+                var lines = new List<string>();
+
+                foreach (var kv in _binds)
+                    lines.Add($"{kv.Key}={kv.Value}");
+                File.WriteAllLines(_bindConfigPath, lines.ToArray());
+            }
+            catch { }
+        }
+        private void LoadBinds()
+        {
+            try
+            {
+                if (!File.Exists(_bindConfigPath)) return;
+                foreach (var line in File.ReadAllLines(_bindConfigPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (Enum.TryParse(v, out KeyCode kc))
+                        _binds[k] = kc;
+                }
+            }
+            catch { }
+        }
+        private KeyCode GetBind(string id) => _binds.TryGetValue(id, out var kc) ? kc : KeyCode.None;
+        private string GetBindLabel(string id)
+        {
+            if (_bindingTargetId == id) return "...";
+            KeyCode kc = GetBind(id);
+            return kc == KeyCode.None ? "" : kc.ToString();
+        }
+        private void ExecuteActionById(string id)
+        {
+            switch (id)
+            {
+                case "ping_zero": SetPingZero(!_pingZeroOn); break;
+                case "patch_share": _patchShareOn = !_patchShareOn; MarkConfigDirty(); PushToast("SharePermissions", _patchShareOn ? "Вкл" : "Выкл", _patchShareOn); break;
+                case "god_mode": _godModeOn = !_godModeOn; MarkConfigDirty(); PushToast("Бессмертие", _godModeOn ? "Вкл" : "Выкл", _godModeOn); break;
+                case "inf_stamina": _infStaminaOn = !_infStaminaOn; MarkConfigDirty(); PushToast("Беск. стамина", _infStaminaOn ? "Вкл" : "Выкл", _infStaminaOn); break;
+                case "speed_hack": SetSpeedHack(!_speedHackOn); break;
+                case "super_jump": SetSuperJump(!_superJumpOn); break;
+                case "no_fall": _noFallDamageOn = !_noFallDamageOn; MarkConfigDirty(); PushToast("Без урона от падения", _noFallDamageOn ? "Вкл" : "Выкл", _noFallDamageOn); break;
+                case "anti_ragdoll": _antiRagdollOn = !_antiRagdollOn; MarkConfigDirty(); PushToast("Anti-Ragdoll", _antiRagdollOn ? "Вкл" : "Выкл", _antiRagdollOn); break;
+                case "inf_battery": _infBatteryOn = !_infBatteryOn; MarkConfigDirty(); PushToast("Беск. батарея", _infBatteryOn ? "Вкл" : "Выкл", _infBatteryOn); break;
+                case "super_grab": SetSuperGrab(!_superGrabOn); break;
+                case "custom_fov": SetCustomFov(!_customFovOn); break;
+                case "no_shake": _noShakeOn = !_noShakeOn; MarkConfigDirty(); PushToast("Без тряски", _noShakeOn ? "Вкл" : "Выкл", _noShakeOn); break;
+                case "noclip": SetNoclip(!_noclipOn); break;
+                case "esp_players": _espPlayersOn = !_espPlayersOn; MarkConfigDirty(); PushToast("ESP Игроки", _espPlayersOn ? "Вкл" : "Выкл", _espPlayersOn); break;
+                case "hadset_bypass": _hadsetBypassOn = !_hadsetBypassOn; MarkConfigDirty(); PushToast("Hadset Bypass", _hadsetBypassOn ? "Вкл" : "Выкл", _hadsetBypassOn); break;
+                case "hadset_sit": RunHadsetSit(); break;
+                case "no_fog": SetNoFog(!_noFogOn); break;
+                case "fullbright": SetFullbright(!_fullbrightOn); break;
+                case "unbreakable": SetUnbreakableLoot(!_unbreakableLootOn); break;
+                case "enemy_alert": _enemyAlertOn = !_enemyAlertOn; MarkConfigDirty(); PushToast("Радар монстров", _enemyAlertOn ? "Вкл" : "Выкл", _enemyAlertOn); break;
+                case "esp_enemies": _espEnemiesOn = !_espEnemiesOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Враги", _espEnemiesOn ? "Вкл" : "Выкл", _espEnemiesOn); break;
+                case "esp_items": _espItemsOn = !_espItemsOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Предметы", _espItemsOn ? "Вкл" : "Выкл", _espItemsOn); break;
+                case "esp_extract": _espExtractionOn = !_espExtractionOn; RefreshSceneCache(); MarkConfigDirty(); PushToast("ESP Точки сдачи", _espExtractionOn ? "Вкл" : "Выкл", _espExtractionOn); break;
+                case "esp_tracers": _espTracersOn = !_espTracersOn; MarkConfigDirty(); PushToast("Линии-трейсеры", _espTracersOn ? "Вкл" : "Выкл", _espTracersOn); break;
+                case "esp_toploot": _espTopLootOn = !_espTopLootOn; MarkConfigDirty(); PushToast("Подсветка ТОП-лута", _espTopLootOn ? "Вкл" : "Выкл", _espTopLootOn); break;
+                case "freeze_enemies": SetFreezeEnemies(!_freezeEnemiesOn); break;
+                case "tp_items": RunTeleportAllItems(); break;
+                case "spawn_item": RunSpawnSelectedItem(); break;
+                case "add_money": RunAddMoney(10000); break;
+                case "grenade_boom": RunGrenadeBoom(); break;
+                case "tp_lobby": RunTPLobby(); break;
+            }
+        }
+        private void Update()
+        {
+            float targetAlpha = _isOpen ? 1f : 0f;
+            _menuAnimAlpha = Mathf.MoveTowards(_menuAnimAlpha, targetAlpha, Time.unscaledDeltaTime * 8f);
+            if (_configDirty)
+            {
+                _configSaveTimer -= Time.unscaledDeltaTime;
+                if (_configSaveTimer <= 0f)
+                    SaveMainConfig();
+            }
+            _fpsFrames++;
+            _fpsTimer += Time.unscaledDeltaTime;
+            if (_fpsTimer >= 0.5f)
+            {
+                _currentFps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
+                _fpsFrames = 0;
+                _fpsTimer = 0f;
+            }
+            for (int i = _toasts.Count - 1; i >= 0; i--)
+            {
+                _toasts.ElementAt(i).Timer -= Time.unscaledDeltaTime;
+                if (_toasts.ElementAt(i).Timer <= 0f)
+                    _toasts.RemoveAt(i);
+            }
+            if (_bindingTargetId != null)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Backspace))
+                {
+                    _binds[_bindingTargetId] = KeyCode.None;
+                    SaveBinds();
+                    PushToast("Бинд очищен", _bindingTargetId, false);
+                    _bindingTargetId = null;
+                    return;
+                }
+                foreach (KeyCode kc in Enum.GetValues(typeof(KeyCode)))
+                {
+                    if (kc == KeyCode.None || kc == KeyCode.Mouse0 || kc == KeyCode.Mouse1 || kc == KeyCode.Mouse2 || kc == KeyCode.Insert)
+                        continue;
+                    if (Input.GetKeyDown(kc))
+                    {
+                        _binds[_bindingTargetId] = kc;
+                        SaveBinds();
+                        PushToast("Назначен бинд", $"Клавиша: {kc}", true);
+                        _bindingTargetId = null;
+                        return;
+                    }
+                }
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.Insert))
+            {
+                _isOpen = !_isOpen;
+                Cursor.visible = _isOpen;
+                Cursor.lockState = _isOpen ? CursorLockMode.None : CursorLockMode.Locked;
+            }
+            foreach (var kv in _binds)
+            {
+                if (kv.Value != KeyCode.None && Input.GetKeyDown(kv.Value))
+                {
+                    ExecuteActionById(kv.Key);
+                }
+            }
+            if (_hadsetBypassOn) UpdateHadsetBypass();
+            if (_patchShareOn) UpdatePatchShare();
+            if (_pingZeroOn) UpdatePingZero();
+            if (_infStaminaOn) UpdateInfiniteStamina();
+            if (_noclipOn && !_isOpen) UpdateNoclip();
+            if (_godModeOn) UpdateGodMode();
+            if (_speedHackOn) UpdateSpeedHack();
+            if (_superJumpOn) UpdateSuperJump();
+            if (_noFallDamageOn) UpdateNoFallDamage();
+            if (_antiRagdollOn) UpdateAntiRagdoll();
+            if (_infBatteryOn) UpdateInfiniteBattery();
+            if (_superGrabOn) UpdateSuperGrab();
+            if (_freezeEnemiesOn) UpdateFreezeEnemies();
+            if (_unbreakableLootOn) UpdateUnbreakableLoot();
+            if (_fullbrightOn) UpdateFullbright();
+            if (_customFovOn) UpdateCustomFov();
+            if (_noFogOn) UpdateNoFog();
+            if (_noShakeOn) UpdateNoShake();
+            if (_isOpen)
+            {
+                BlockGameInput();
+            }
+            _cacheTimer += Time.unscaledDeltaTime;
+            if (_cacheTimer >= 0.8f)
+            {
+                _cacheTimer = 0f;
+                RefreshSceneCache();
+            }
+        }
+        private void BlockGameInput()
+        {
+            var pc = PlayerController.instance;
+            if (pc != null && _inputDisableTimerField != null)
+            {
+                _inputDisableTimerField.SetValue(pc, 0.1f);
+            }
+            if (_cameraAimType != null && _camAimDisableTimerField != null)
+            {
+                var camAim = UnityEngine.Object.FindFirstObjectByType(_cameraAimType);
+                if (camAim != null)
+                    _camAimDisableTimerField.SetValue(camAim, 0.1f);
+            }
+        }
+        private void LateUpdate()
+        {
+            if (_customFovOn) UpdateCustomFov();
+            if (_superGrabOn) UpdateSuperGrab();
+            if (_noFogOn) UpdateNoFog();
+            if (_noShakeOn) UpdateNoShake();
+            if (!_isOpen) return;
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+        }
+        private void RefreshSceneCache()
+        {
+            if (_pingZeroOn)
+            {
+                _cachedAvatars = UnityEngine.Object.FindObjectsByType(typeof(PlayerAvatar), FindObjectsSortMode.None) as PlayerAvatar[];
+            }
+            _cachedEnemies.Clear();
+            _nearestEnemyDist = 999f;
+            Transform meTr = PlayerController.instance != null ? PlayerController.instance.transform : Camera.main?.transform;
+            if ((_espEnemiesOn || _freezeEnemiesOn || _enemyAlertOn) && _enemyType != null)
+            {
+                var foundEnemies = UnityEngine.Object.FindObjectsByType(_enemyType, FindObjectsSortMode.None);
+                if (foundEnemies != null)
+                {
+                    foreach (var obj in foundEnemies)
+                    {
+                        var comp = obj as Component;
+                        if (comp != null && comp.gameObject.activeInHierarchy)
+                        {
+                            _cachedEnemies.Add(comp);
+                            if (meTr != null)
+                            {
+                                float d = Vector3.Distance(meTr.position, comp.transform.position);
+                                if (d < _nearestEnemyDist) _nearestEnemyDist = d;
+                            }
+                        }
+                    }
+                }
+            }
+            _cachedItems.Clear();
+            _topLootIds.Clear();
+            if ((_espItemsOn || _unbreakableLootOn) && _valuableType != null)
+            {
+                var foundItems = UnityEngine.Object.FindObjectsByType(_valuableType, FindObjectsSortMode.None);
+                var scored = new List<KeyValuePair<int, float>>();
+                if (foundItems != null)
+                {
+                    foreach (var obj in foundItems)
+                    {
+                        var comp = obj as Component;
+                        if (comp != null && comp.gameObject.activeInHierarchy)
+                        {
+                            _cachedItems.Add(comp);
+                            float val = GetItemDollarValue(comp);
+                            scored.Add(new KeyValuePair<int, float>(comp.GetInstanceID(), val));
+                        }
+                    }
+                }
+                foreach (var top in scored.OrderByDescending(kv => kv.Value).Take(3))
+                {
+                    if (top.Value > 0f)
+                        _topLootIds.Add(top.Key);
+                }
+            }
+            _cachedExtractions.Clear();
+            if (_espExtractionOn && _extractionType != null)
+            {
+                var foundEx = UnityEngine.Object.FindObjectsByType(_extractionType, FindObjectsSortMode.None);
+                if (foundEx != null)
+                {
+                    foreach (var obj in foundEx)
+                    {
+                        var comp = obj as Component;
+                        if (comp != null && comp.gameObject.activeInHierarchy)
+                            _cachedExtractions.Add(comp);
+                    }
+                }
+            }
+            if (_spawnPrefabs.Count == 0)
+            {
+                RefreshSpawnPrefabsList();
+            }
+        }
+        private float GetItemDollarValue(Component item)
+        {
+            if (item == null || _valuableDollarField == null) return 0f;
+            object v = _valuableDollarField.GetValue(item);
+            if (v is float f) return f;
+            if (v is int i) return i;
+            return 0f;
+        }
+        private void InitReflectionCache()
+        {
+            var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (_carryFriendType == null) _carryFriendType = asm.GetType("Zishan.CarryFriend.CarryFriendBehaviour");
+                if (_enemyType == null) _enemyType = asm.GetType("EnemyParent") ?? asm.GetType("Enemy");
+                if (_valuableType == null) _valuableType = asm.GetType("ValuableObject");
+                if (_extractionType == null) _extractionType = asm.GetType("ExtractionPoint");
+                if (_itemBatteryType == null) _itemBatteryType = asm.GetType("ItemBattery");
+                if (_playerHealthType == null) _playerHealthType = asm.GetType("PlayerHealth");
+                if (_physGrabberType == null) _physGrabberType = asm.GetType("PhysGrabber");
+                if (_cameraAimType == null) _cameraAimType = asm.GetType("CameraAim");
+                if (_cameraZoomType == null) _cameraZoomType = asm.GetType("CameraZoom");
+                if (_cameraShakeType == null) _cameraShakeType = asm.GetType("CameraShake");
+                if (_envDirectorType == null) _envDirectorType = asm.GetType("EnvironmentDirector");
+            }
+            if (_carryFriendType != null)
+            {
+                _handleCarryMethod = _carryFriendType.GetMethod("HandleCarryAction", flags);
+                _sendEventMethod = _carryFriendType.GetMethod("SendCarryEvent", flags);
+                _hostInstalledField = _carryFriendType.GetField("_isHostModInstalled", flags);
+                _hostPromptField = _carryFriendType.GetField("_hostNoticeDialogPromptTimer", flags);
+            }
+            if (_valuableType != null)
+            {
+                _valuableDollarField = _valuableType.GetField("dollarValueCurrent", flags) ?? _valuableType.GetField("dollarValueOriginal", flags);
+                _valuableDollarOrigField = _valuableType.GetField("dollarValueOriginal", flags);
+            }
+            if (_itemBatteryType != null)
+            {
+                _batteryLifeField = _itemBatteryType.GetField("batteryLife", flags) ?? _itemBatteryType.GetField("batteryLifeInt", flags);
+            }
+            var avatarType = typeof(PlayerAvatar);
+            _voicePingField = avatarType.GetField("clientVoicePing", flags);
+            _playerPingField = avatarType.GetField("playerPing", flags);
+            _pingTimerField = avatarType.GetField("playerPingTimer", flags);
+            _isLocalField = avatarType.GetField("isLocal", flags);
+            _playerNameField = avatarType.GetField("playerName", flags);
+            _clientPosField = avatarType.GetField("clientPosition", flags);
+            _clientPosCurField = avatarType.GetField("clientPositionCurrent", flags);
+            _playerHealthCompField = avatarType.GetField("playerHealth", flags);
+            _tumbleField = avatarType.GetField("tumble", flags);
+            if (_playerHealthType != null)
+            {
+                _healthField = _playerHealthType.GetField("health", flags) ?? _playerHealthType.GetField("currentHealth", flags);
+                _maxHealthField = _playerHealthType.GetField("maxHealth", flags);
+            }
+            var ctrlType = typeof(PlayerController);
+            _energyCurrentField = ctrlType.GetField("EnergyCurrent", flags);
+            _energyStartField = ctrlType.GetField("EnergyStart", flags);
+            _sprintDrainField = ctrlType.GetField("EnergySprintDrain", flags);
+            _moveSpeedField = ctrlType.GetField("MoveSpeed", flags);
+            _sprintSpeedField = ctrlType.GetField("SprintSpeed", flags);
+            _crouchSpeedField = ctrlType.GetField("CrouchSpeed", flags);
+            _jumpForceField = ctrlType.GetField("JumpForce", flags);
+            _fallDamageTimerField = ctrlType.GetField("fallDamageResetTimer", flags) ?? ctrlType.GetField("FallDamageResetTimer", flags);
+            _inputDisableTimerField = ctrlType.GetField("InputDisableTimer", flags);
+            if (_cameraAimType != null)
+            {
+                _camAimDisableTimerField = _cameraAimType.GetField("AimDisableTimer", flags) ?? _cameraAimType.GetField("aimDisableTimer", flags);
+            }
+            if (_cameraZoomType != null)
+            {
+                _camZoomInstField = _cameraZoomType.GetField("instance", flags) ?? _cameraZoomType.GetField("Instance", flags);
+                _zoomCurrentField = _cameraZoomType.GetField("zoomCurrent", flags) ?? _cameraZoomType.GetField("currentZoom", flags);
+                _zoomDefaultField = _cameraZoomType.GetField("zoomDefault", flags) ?? _cameraZoomType.GetField("defaultZoom", flags);
+                _zoomPrevField = _cameraZoomType.GetField("zoomPrev", flags);
+            }
+            if (_cameraShakeType != null)
+            {
+                _camShakeInstField = _cameraShakeType.GetField("instance", flags) ?? _cameraShakeType.GetField("Instance", flags);
+                _shakeStrengthField = _cameraShakeType.GetField("strength", flags) ?? _cameraShakeType.GetField("shakeStrength", flags);
+            }
+            if (_envDirectorType != null)
+            {
+                _envInstField = _envDirectorType.GetField("instance", flags) ?? _envDirectorType.GetField("Instance", flags);
+                _fogStartField = _envDirectorType.GetField("fogStartDistance", flags) ?? _envDirectorType.GetField("fogStart", flags);
+                _fogEndField = _envDirectorType.GetField("fogEndDistance", flags) ?? _envDirectorType.GetField("fogEnd", flags);
+            }
+            if (_physGrabberType != null)
+            {
+                _physGrabberInstField = _physGrabberType.GetField("instance", flags) ?? _physGrabberType.GetField("Instance", flags);
+                _grabRangeField = _physGrabberType.GetField("grabRange", flags);
+                _grabStrengthField = _physGrabberType.GetField("grabStrength", flags);
+                _grabForceField = _physGrabberType.GetField("grabForce", flags);
+            }
+            _grenadeTickStartMethod = typeof(ItemGrenade).GetMethod("TickStart", flags);
+        }
+    }
+}
