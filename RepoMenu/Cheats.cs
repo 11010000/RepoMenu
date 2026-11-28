@@ -45,13 +45,20 @@ namespace RepoMenu
             }
         }
 
+        private UnityEngine.Object[] _cachedBatteries;
+        private float _nextBatteryCacheTime = 0f;
+
         private void UpdateInfiniteBattery()
         {
             if (_itemBatteryType == null || _batteryLifeField == null) return;
-            var batteries = UnityEngine.Object.FindObjectsByType(_itemBatteryType, FindObjectsSortMode.None);
-            if (batteries == null) return;
+            if (_cachedBatteries == null || Time.unscaledTime >= _nextBatteryCacheTime)
+            {
+                _cachedBatteries = UnityEngine.Object.FindObjectsByType(_itemBatteryType, FindObjectsSortMode.None);
+                _nextBatteryCacheTime = Time.unscaledTime + 1.5f;
+            }
+            if (_cachedBatteries == null) return;
 
-            foreach (var b in batteries)
+            foreach (var b in _cachedBatteries)
             {
                 if (b == null) continue;
                 if (_batteryLifeField.FieldType == typeof(int))
@@ -61,6 +68,9 @@ namespace RepoMenu
             }
         }
 
+
+        private FieldInfo _tumbleSetTimerField;
+
         private void UpdateAntiRagdoll()
         {
             var av = PlayerAvatar.instance;
@@ -68,18 +78,20 @@ namespace RepoMenu
             var tumbleComp = _tumbleField.GetValue(av) as Component;
             if (tumbleComp == null) return;
 
-            var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-            var tType = tumbleComp.GetType();
-
-            // Обнуляем только таймер принудительного оглушения от монстров/взрывов, не трогая физику Q
-            var timerField = tType.GetField("tumbleSetTimer", flags);
-            if (timerField != null && timerField.FieldType == typeof(float))
+            if (_tumbleSetTimerField == null)
             {
-                float tVal = (float)timerField.GetValue(tumbleComp);
+                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                _tumbleSetTimerField = tumbleComp.GetType().GetField("tumbleSetTimer", flags);
+            }
+
+            if (_tumbleSetTimerField != null && _tumbleSetTimerField.FieldType == typeof(float))
+            {
+                float tVal = (float)_tumbleSetTimerField.GetValue(tumbleComp);
                 if (tVal > 0f)
-                    timerField.SetValue(tumbleComp, 0f);
+                    _tumbleSetTimerField.SetValue(tumbleComp, 0f);
             }
         }
+
 
         private void UpdateNoFallDamage()
         {
@@ -212,7 +224,6 @@ namespace RepoMenu
                 _shakeStrengthField.SetValue(shakeObj, 0f);
             }
         }
-
         private void RefreshSpawnPrefabsList()
         {
             _spawnPrefabs.Clear();
@@ -224,15 +235,15 @@ namespace RepoMenu
                 foreach (var obj in loadedObjs)
                 {
                     var go = obj as GameObject;
-                    if (go == null || go.scene.IsValid()) continue;
+                    if (go == null || go.scene.IsValid() || go.name.Contains("(Clone)")) continue;
 
                     bool isValuable = (_valuableType != null && go.GetComponent(_valuableType) != null)
                                       || go.name.StartsWith("Valuable");
 
-                    if (isValuable && !_spawnPrefabMap.ContainsKey(go.name))
+                    if (isValuable)
                     {
                         string clean = go.name.Replace("Valuable - ", "").Replace("Valuable ", "").Trim();
-                        if (!_spawnPrefabs.Contains(clean))
+                        if (!_spawnPrefabMap.ContainsKey(clean))
                         {
                             _spawnPrefabs.Add(clean);
                             _spawnPrefabMap[clean] = go;
@@ -244,6 +255,7 @@ namespace RepoMenu
             _spawnPrefabs.Sort();
             _selectedSpawnIdx = 0;
         }
+
 
         private void RunSpawnSelectedItem()
         {
@@ -356,13 +368,27 @@ namespace RepoMenu
                 cam.fieldOfView = _fovValue;
             }
         }
+        private static readonly Type _navAgentType = Type.GetType("UnityEngine.AI.NavMeshAgent, UnityEngine.AIModule");
+
         private void SetFreezeEnemies(bool state)
         {
             _freezeEnemiesOn = state;
             _frozenEnemyPositions.Clear();
             RefreshSceneCache();
+            MarkConfigDirty();
+            if (_navAgentType != null)
+            {
+                foreach (var enemy in _cachedEnemies)
+                {
+                    if (enemy == null) continue;
+                    Transform root = enemy.transform.parent != null ? enemy.transform.parent : enemy.transform;
+                    var agent = root.GetComponentInChildren(_navAgentType) as Behaviour;
+                    if (agent != null) agent.enabled = !state;
+                }
+            }
             PushToast("Заморозка монстров", _freezeEnemiesOn ? "Включено" : "Выключено", _freezeEnemiesOn);
         }
+
         private void UpdateFreezeEnemies()
         {
             foreach (var enemy in _cachedEnemies)
@@ -376,6 +402,11 @@ namespace RepoMenu
                     _frozenEnemyPositions[id] = lockPos;
                 }
                 root.position = lockPos;
+                if (_navAgentType != null)
+                {
+                    var agent = root.GetComponentInChildren(_navAgentType) as Behaviour;
+                    if (agent != null && agent.enabled) agent.enabled = false;
+                }
                 var rb = root.GetComponentInChildren(typeof(Rigidbody)) as Rigidbody;
                 if (rb != null)
                 {
@@ -384,6 +415,8 @@ namespace RepoMenu
                 }
             }
         }
+
+
         private void RunTeleportAllItems()
         {
             if (_valuableType == null)
@@ -403,27 +436,30 @@ namespace RepoMenu
                 PushToast("Телепорт лута", "Ценных предметов на карте нет", false);
                 return;
             }
-            Vector3 basePos = origin.position + origin.forward * 2.0f + Vector3.up * 0.8f;
+            Vector3 basePos = origin.position + origin.forward * 2.2f + Vector3.up * 0.15f;
             int count = 0;
             foreach (var obj in foundItems)
             {
                 var comp = obj as Component;
                 if (comp == null || !comp.gameObject.activeInHierarchy) continue;
-                float angle = count * 0.65f;
-                float radius = 0.35f + (count % 5) * 0.15f;
-                Vector3 offset = new Vector3(Mathf.Cos(angle) * radius, (count % 3) * 0.25f, Mathf.Sin(angle) * radius);
-                comp.transform.position = basePos + offset;
+                float angle = count * 0.75f;
+                float radius = 0.5f + (count % 6) * 0.25f;
+                Vector3 offset = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+                Vector3 dest = basePos + offset;
+                comp.transform.position = dest;
                 var rb = comp.GetComponent(typeof(Rigidbody)) as Rigidbody;
                 if (rb != null)
                 {
-                    rb.position = basePos + offset;
+                    rb.position = dest;
                     rb.linearVelocity = Vector3.zero;
                     rb.angularVelocity = Vector3.zero;
+                    rb.Sleep();
                 }
                 count++;
             }
             PushToast("Телепорт лута", $"Собрано предметов: {count}", true);
         }
+
         private void UpdateGodMode()
         {
             var av = PlayerAvatar.instance;
@@ -832,7 +868,11 @@ namespace RepoMenu
         }
         private void RunTPLobby()
         {
-            Vector3 targetPos = new Vector3(-49.7f, 2.4f, -12.1f);
+            var anchor = GameObject.Find("Truck") ?? GameObject.Find("Extraction Point");
+            Vector3 targetPos = anchor != null
+                ? anchor.transform.position + Vector3.up * 1.5f
+                : new Vector3(-49.7f, 2.4f, -12.1f);
+
             bool teleported = false;
             if (PlayerController.instance != null)
             {
@@ -870,7 +910,8 @@ namespace RepoMenu
                 }
                 teleported = true;
             }
-            PushToast("Телепорт", teleported ? "Перемещён в лобби" : "Ошибка телепорта", teleported);
+            PushToast("Телепорт", teleported ? (anchor != null ? "Перемещён к грузовику" : "Перемещён в лобби") : "Ошибка телепорта", teleported);
         }
+
     }
 }
