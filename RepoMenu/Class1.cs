@@ -27,7 +27,7 @@ namespace RepoMenu
     public partial class MenuController : MonoBehaviour
     {
         // Состояние меню, анимация и тема
-        private bool _isOpen = true;    
+        private bool _isOpen = true;
         private float _menuAnimAlpha = 1f;
         private float _splashTimer = 4.5f;
         private const float SplashDuration = 4.5f;
@@ -54,6 +54,8 @@ namespace RepoMenu
         private bool _infBatteryOn = false;
         private bool _customFovOn = false;
         private bool _noShakeOn = false;
+        private bool _orthoCamOn = false;
+        private float _orthoSize = 6.0f;
 
         // Переключатели функций (Мир и Визуал)
         private bool _freezeEnemiesOn = false;
@@ -262,6 +264,8 @@ namespace RepoMenu
                     $"no_fog={_noFogOn}",
                     $"fullbright={_fullbrightOn}",
                     $"no_shake={_noShakeOn}",
+                    $"ortho_cam={_orthoCamOn}",
+                    $"ortho_size={_orthoSize.ToString(ic)}",
                     $"unbreakable={_unbreakableLootOn}",
                     $"enemy_alert={_enemyAlertOn}",
                     $"ping_zero={_pingZeroOn}",
@@ -318,6 +322,8 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                         case "no_fog": bool.TryParse(val, out _noFogOn); break;
                         case "fullbright": bool.TryParse(val, out _fullbrightOn); break;
                         case "no_shake": bool.TryParse(val, out _noShakeOn); break;
+                        case "ortho_cam": bool.TryParse(val, out _orthoCamOn); break;
+                        case "ortho_size": float.TryParse(val, NumberStyles.Float, ic, out _orthoSize); break;
                         case "unbreakable": bool.TryParse(val, out _unbreakableLootOn); break;
                         case "enemy_alert": bool.TryParse(val, out _enemyAlertOn); break;
                         case "ping_zero": bool.TryParse(val, out _pingZeroOn); break;
@@ -440,6 +446,7 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                 case "super_grab": SetSuperGrab(!_superGrabOn); break;
                 case "custom_fov": SetCustomFov(!_customFovOn); break;
                 case "no_fog": SetNoFog(!_noFogOn); break;
+                case "ortho_cam": SetOrthoCam(!_orthoCamOn); break;
                 case "fullbright": SetFullbright(!_fullbrightOn); break;
                 case "unbreakable": SetUnbreakableLoot(!_unbreakableLootOn); break;
                 case "freeze_enemies": SetFreezeEnemies(!_freezeEnemiesOn); break;
@@ -554,6 +561,7 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
             if (_unbreakableLootOn) UpdateUnbreakableLoot();
             if (_fullbrightOn) UpdateFullbright();
             if (_customFovOn) UpdateCustomFov();
+            if (_orthoCamOn) UpdateOrthoCam();
             if (_noFogOn) UpdateNoFog();
             if (_noShakeOn) UpdateNoShake();
             if (_isOpen)

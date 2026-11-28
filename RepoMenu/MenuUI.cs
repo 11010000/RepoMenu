@@ -361,6 +361,7 @@ namespace RepoMenu
             if (_superJumpOn) list.Add($"Прыжок ({_jumpMultiplier:F1}x)");
             if (_superGrabOn) list.Add($"Захват ({_grabRangeValue:F0}м)");
             if (_customFovOn) list.Add($"FOV ({_fovValue:F0}°)");
+            if (_orthoCamOn) list.Add($"Орто-камера ({_orthoSize:F1})");
             if (_unbreakableLootOn) list.Add("Неразбиваемый лут");
             if (_noFogOn) list.Add("Без тумана");
             if (_fullbrightOn) list.Add("Fullbright");
@@ -765,10 +766,16 @@ namespace RepoMenu
                         MarkConfigDirty();
                         PushToast("Тряска камеры", _noShakeOn ? "Отключена" : "Включена", _noShakeOn);
                     }
+
+                    bool newOrtho = DrawToggleRow(354, w, "Ортогональная камера", _orthoCamOn, "ortho_cam");
+                    if (newOrtho != _orthoCamOn) SetOrthoCam(newOrtho);
+                    _orthoSize = DrawSliderRow(382, w, "Масштаб орто-камеры", _orthoSize, 2.0f, 20.0f, "{0:F1}");
                 }
             }
+
             GUI.DragWindow(new Rect(0, 0, _col2Rect.width, 32));
         }
+
         private void DrawCol3World(int id)
         {
             DrawCardFrame(_col3Rect, "Мир и ESP", ref _col3Collapsed, out bool close);

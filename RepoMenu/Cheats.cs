@@ -407,6 +407,34 @@ namespace RepoMenu
                 cam.fieldOfView = _fovValue;
             }
         }
+        private float _origNearClip = -1f;
+
+        private void SetOrthoCam(bool state)
+        {
+            _orthoCamOn = state;
+            MarkConfigDirty();
+            PushToast("Ортогональная камера", _orthoCamOn ? $"Включено ({_orthoSize:F1})" : "Выключено", _orthoCamOn);
+            if (!_orthoCamOn && Camera.main != null)
+            {
+                Camera.main.orthographic = false;
+                Camera.main.nearClipPlane = _origNearClip > 0.01f ? _origNearClip : 0.1f;
+                Camera.main.ResetProjectionMatrix();
+            }
+        }
+
+        private void UpdateOrthoCam()
+        {
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            if (_origNearClip < 0f && cam.nearClipPlane > 0.01f)
+                _origNearClip = cam.nearClipPlane;
+
+            cam.orthographic = true;
+            cam.orthographicSize = _orthoSize;
+            cam.nearClipPlane = -50f;
+        }
+
+
         private static readonly Type _navAgentType = Type.GetType("UnityEngine.AI.NavMeshAgent, UnityEngine.AIModule");
 
         private void SetFreezeEnemies(bool state)
