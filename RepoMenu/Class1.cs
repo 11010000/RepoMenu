@@ -27,13 +27,13 @@ namespace RepoMenu
     public partial class MenuController : MonoBehaviour
     {
         // Состояние меню, анимация и тема
-        private bool _isOpen = true;
-        private bool _isOpen = true;
+        private bool _isOpen = true;    
         private float _menuAnimAlpha = 1f;
         private float _splashTimer = 2.8f;
         private const float SplashDuration = 2.8f;
         private bool _splashFinished = false;
         private string _statusMessage = "Готово";
+        private float _menuOpacity = 0.96f;
 
         private int _accentColorIndex = 0;
 
@@ -375,10 +375,41 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
             _binds["ping_zero"] = KeyCode.F8;
             _binds["noclip"] = KeyCode.F9;
             _binds["hadset_sit"] = KeyCode.F5;
-                    private KeyCode GetBind(string id)
-        {
-            return _binds.TryGetValue(id, out var kc) ? kc : KeyCode.None;
+            _binds["grenade_boom"] = KeyCode.F6;
+            _binds["tp_lobby"] = KeyCode.F7;
         }
+
+        private void SaveBinds()
+        {
+            try
+            {
+                var lines = new List<string>();
+                foreach (var kv in _binds)
+                    lines.Add($"{kv.Key}={kv.Value}");
+                File.WriteAllLines(_bindConfigPath, lines.ToArray());
+            }
+            catch { }
+        }
+
+        private void LoadBinds()
+        {
+            try
+            {
+                if (!File.Exists(_bindConfigPath)) return;
+                foreach (var line in File.ReadAllLines(_bindConfigPath))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (Enum.TryParse(v, out KeyCode kc))
+                        _binds[k] = kc;
+                }
+            }
+            catch { }
+        }
+
+        private KeyCode GetBind(string id) => _binds.TryGetValue(id, out var kc) ? kc : KeyCode.None;
 
         private string GetBindLabel(string id)
         {
@@ -388,7 +419,9 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
         }
 
         private void ExecuteActionById(string id)
-
+        {
+            switch (id)
+            {
 
                 case "tp_items": RunTeleportAllItems(); break;
                 case "spawn_item": RunSpawnSelectedItem(); break;

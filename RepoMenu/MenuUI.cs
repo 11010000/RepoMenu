@@ -413,6 +413,10 @@ namespace RepoMenu
 
             // 4. Всплывающие уведомления
             DrawToastsOverlay();
+            Color prevColor = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, _menuAnimAlpha);
+
+            Rect fullScreen = new Rect(0, 0, Screen.width, Screen.height);
 
             if (!_splashFinished)
             {
@@ -912,7 +916,7 @@ namespace RepoMenu
                 }
                 GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
             }
-
+        }
         private void DrawSplashScreen()
         {
             float progress = Mathf.Clamp01(1f - (_splashTimer / SplashDuration));
@@ -956,12 +960,3 @@ namespace RepoMenu
         }
     }
 }
-
-GUI.DrawTexture(new Rect(barBg.x, barBg.y, barBg.width * progress, barBg.height), _texCoverAccent);
-
-            var hintStyle = new GUIStyle(_styleStatus) { fontSize = 10, alignment = TextAnchor.MiddleCenter };
-            GUI.Label(new Rect(x, y + 112f, boxW, 20f), "Нажмите [INSERT] для открытия меню", hintStyle);
-
-            GUI.color = prevCol;
-        }
-    }
