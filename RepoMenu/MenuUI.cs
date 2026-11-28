@@ -897,7 +897,9 @@ namespace RepoMenu
                 {
                     SendMediaKey(VK_VOLUME_UP);
                     PushToast("Громкость", "Громче", true);
-                    DrawSectionHeader(210, w, "Оформление меню");
+                }
+
+                DrawSectionHeader(210, w, "Оформление меню");
                     float prevOp = _menuOpacity;
                     _menuOpacity = DrawSliderRow(230, w, "Прозрачность окон", _menuOpacity, 0.45f, 1.0f, "{0:P0}");
                     if (!Mathf.Approximately(prevOp, _menuOpacity))
@@ -930,11 +932,11 @@ namespace RepoMenu
                         RefreshSpawnPrefabsList();
                         PushToast("Спавнер", $"Найдено префабов: {_spawnPrefabs.Count}", true);
                     }
-                }
+                } // <-- ЗДЕСЬ ОСТАЁТСЯ ТОЛЬКО ОДНА СКОБКА ОТ if (!_col4Collapsed)
 
                 GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
             }
-        }
+
 
         private void DrawSplashScreen()
         {
