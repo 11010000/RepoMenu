@@ -411,18 +411,21 @@ namespace RepoMenu
                 }
             }
 
-            // 4. Всплывающие уведомления
             DrawToastsOverlay();
+
+            if (!_splashFinished)
+            {
+                _splashStarted = true;
+                DrawSplashScreen();
+                return;
+            }
+
+            if (!_isOpen) return;
+
             Color prevColor = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, _menuAnimAlpha);
 
             Rect fullScreen = new Rect(0, 0, Screen.width, Screen.height);
-
-            if (!_splashFinished)
-            {
-                DrawSplashScreen();
-                return;
-            }
 
             GUI.DrawTexture(fullScreen, _texBackdrop);
             if (_isOpen)

@@ -29,9 +29,11 @@ namespace RepoMenu
         // Состояние меню, анимация и тема
         private bool _isOpen = true;    
         private float _menuAnimAlpha = 1f;
-        private float _splashTimer = 2.8f;
-        private const float SplashDuration = 2.8f;
+        private float _splashTimer = 4.5f;
+        private const float SplashDuration = 4.5f;
+        private bool _splashStarted = false;
         private bool _splashFinished = false;
+
         private string _statusMessage = "Готово";
         private float _menuOpacity = 0.96f;
 
@@ -426,14 +428,24 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                 case "tp_items": RunTeleportAllItems(); break;
                 case "spawn_item": RunSpawnSelectedItem(); break;
                 case "add_money": RunAddMoney(10000); break;
-                case "grenade_boom": RunGrenadeBoom(); break;
                 case "tp_lobby": RunTPLobby(); break;
             }
         }
+
         private void Update()
         {
+            if (_splashStarted && !_splashFinished)
+            {
+                _splashTimer -= Time.unscaledDeltaTime;
+                if (_splashTimer <= 0f || Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return))
+                {
+                    _splashFinished = true;
+                    _splashTimer = 0f;
+                }
+            }
+
             float targetAlpha = _isOpen ? 1f : 0f;
-            _menuAnimAlpha = Mathf.MoveTowards(_menuAnimAlpha, targetAlpha, Time.unscaledDeltaTime * 8f);
+
             if (_configDirty)
             {
                 _configSaveTimer -= Time.unscaledDeltaTime;
