@@ -424,13 +424,47 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
         {
             switch (id)
             {
-
+                // Разовые действия
                 case "tp_items": RunTeleportAllItems(); break;
                 case "spawn_item": RunSpawnSelectedItem(); break;
                 case "add_money": RunAddMoney(10000); break;
                 case "tp_lobby": RunTPLobby(); break;
+                case "hadset_sit": RunHadsetSit(); break;
+                case "grenade_boom": RunGrenadeBoom(); break;
+
+                // Переключатели (с вызовом сеттеров, где они есть)
+                case "ping_zero": SetPingZero(!_pingZeroOn); break;
+                case "noclip": SetNoclip(!_noclipOn); break;
+                case "speed_hack": SetSpeedHack(!_speedHackOn); break;
+                case "super_jump": SetSuperJump(!_superJumpOn); break;
+                case "super_grab": SetSuperGrab(!_superGrabOn); break;
+                case "custom_fov": SetCustomFov(!_customFovOn); break;
+                case "no_fog": SetNoFog(!_noFogOn); break;
+                case "fullbright": SetFullbright(!_fullbrightOn); break;
+                case "unbreakable": SetUnbreakableLoot(!_unbreakableLootOn); break;
+                case "freeze_enemies": SetFreezeEnemies(!_freezeEnemiesOn); break;
+
+                // Простые булевы флаги
+                case "god_mode": _godModeOn = !_godModeOn; MarkConfigDirty(); break;
+                case "inf_stamina": _infStaminaOn = !_infStaminaOn; MarkConfigDirty(); break;
+                case "inf_battery": _infBatteryOn = !_infBatteryOn; MarkConfigDirty(); break;
+                case "anti_ragdoll": _antiRagdollOn = !_antiRagdollOn; MarkConfigDirty(); break;
+                case "no_fall": _noFallDamageOn = !_noFallDamageOn; MarkConfigDirty(); break;
+                case "no_shake": _noShakeOn = !_noShakeOn; MarkConfigDirty(); break;
+                case "patch_share": _patchShareOn = !_patchShareOn; MarkConfigDirty(); break;
+                case "hadset_bypass": _hadsetBypassOn = !_hadsetBypassOn; MarkConfigDirty(); break;
+
+                // ESP и радар
+                case "esp_players": _espPlayersOn = !_espPlayersOn; MarkConfigDirty(); break;
+                case "esp_enemies": _espEnemiesOn = !_espEnemiesOn; RefreshSceneCache(); MarkConfigDirty(); break;
+                case "esp_items": _espItemsOn = !_espItemsOn; RefreshSceneCache(); MarkConfigDirty(); break;
+                case "esp_extract": _espExtractionOn = !_espExtractionOn; RefreshSceneCache(); MarkConfigDirty(); break;
+                case "esp_tracers": _espTracersOn = !_espTracersOn; MarkConfigDirty(); break;
+                case "esp_toploot": _espTopLootOn = !_espTopLootOn; MarkConfigDirty(); break;
+                case "enemy_alert": _enemyAlertOn = !_enemyAlertOn; MarkConfigDirty(); break;
             }
         }
+
 
         private void Update()
         {

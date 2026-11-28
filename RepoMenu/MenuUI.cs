@@ -131,77 +131,77 @@ namespace RepoMenu
 
             _mediaReaderThread = new Thread(() =>
             {
-            try
-            {
-                string psScript =
-                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-                    "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
-                    "$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]; " +
-                    "$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]; " +
-                    "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters().ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1); " +
-                    "function Await($op, $type) { $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op)).GetAwaiter().GetResult() }; " +
-                    "$lastTitle = ''; $hasCover = $false; " +
-                    "while ($true) { " +
-                    "  try { " +
-                    "    $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); " +
-                    "    $session = $mgr.GetCurrentSession(); " +
-                    "    if ($session) { " +
-                    "      $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); " +
-                    "      $t = $props.Title; $a = $props.Artist; " +
-                    "      if ($t) { " +
-                    "        if ($t -ne $lastTitle) { $lastTitle = $t; $hasCover = $false; } " +
-                    "        if (-not $hasCover) { " +
-                    "          $b64 = ''; " +
-                    "          if ($props.Thumbnail) { " +
-                    "            try { " +
-                    "              $stream = Await ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); " +
-                    "              $size = [uint32]$stream.Size; " +
-                    "              if ($size -gt 0 -and $size -lt 2097152) { " +
-                    "                $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0)); " +
-                    "                $null = Await ($reader.LoadAsync($size)) ([uint32]); " +
-                    "                $bytes = New-Object byte[] $size; " +
-                    "                $reader.ReadBytes($bytes); " +
-                    "                $b64 = [Convert]::ToBase64String($bytes); " +
-                    "                $hasCover = $true; " +
-                    "              } " +
-                    "            } catch {} " +
-                    "          } " +
-                    "          Write-Output ('TRACK|' + ($t -replace '\\|',' ') + '|' + ($a -replace '\\|',' ') + '|' + $b64); " +
-                    "        } " +
-                    "      } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
-                    "    } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
-                    "  } catch { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
-                    "  Start-Sleep -Seconds 2; " +
-                    "}";
-
-                var psi = new ProcessStartInfo
+                try
                 {
-                    FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{psScript}\"",
-                    RedirectStandardOutput = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
+                    string psScript =
+                        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+                        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
+                        "$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]; " +
+                        "$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]; " +
+                        "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters().ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1); " +
+                        "function Await($op, $type) { $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op)).GetAwaiter().GetResult() }; " +
+                        "$lastTitle = ''; $hasCover = $false; " +
+                        "while ($true) { " +
+                        "  try { " +
+                        "    $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); " +
+                        "    $session = $mgr.GetCurrentSession(); " +
+                        "    if ($session) { " +
+                        "      $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); " +
+                        "      $t = $props.Title; $a = $props.Artist; " +
+                        "      if ($t) { " +
+                        "        if ($t -ne $lastTitle) { $lastTitle = $t; $hasCover = $false; } " +
+                        "        if (-not $hasCover) { " +
+                        "          $b64 = ''; " +
+                        "          if ($props.Thumbnail) { " +
+                        "            try { " +
+                        "              $stream = Await ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); " +
+                        "              $size = [uint32]$stream.Size; " +
+                        "              if ($size -gt 0 -and $size -lt 2097152) { " +
+                        "                $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0)); " +
+                        "                $null = Await ($reader.LoadAsync($size)) ([uint32]); " +
+                        "                $bytes = New-Object byte[] $size; " +
+                        "                $reader.ReadBytes($bytes); " +
+                        "                $b64 = [Convert]::ToBase64String($bytes); " +
+                        "                $hasCover = $true; " +
+                        "              } " +
+                        "            } catch {} " +
+                        "          } " +
+                        "          Write-Output ('TRACK|' + ($t -replace '\\|',' ') + '|' + ($a -replace '\\|',' ') + '|' + $b64); " +
+                        "        } " +
+                        "      } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
+                        "    } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
+                        "  } catch { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
+                        "  Start-Sleep -Seconds 2; " +
+                        "}";
 
-                _mediaPsProcess = Process.Start(psi);
-                while (_mediaWatcherRunning && _mediaPsProcess != null && !_mediaPsProcess.HasExited)
-                {
-                    string line = _mediaPsProcess.StandardOutput.ReadLine();
-                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{psScript}\"",
+                        RedirectStandardOutput = true,
+                        StandardOutputEncoding = System.Text.Encoding.UTF8,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
 
-                    if (line == "NONE")
+                    _mediaPsProcess = Process.Start(psi);
+                    while (_mediaWatcherRunning && _mediaPsProcess != null && !_mediaPsProcess.HasExited)
                     {
-                        _nowPlayingTitle = "Ничего не играет";
-                        _nowPlayingArtist = "";
-                        _clearCoverFlag = true;
-                    }
-                    else if (line.StartsWith("TRACK|"))
-                    {
-                        var parts = line.Split(new[] { '|' }, 4);
-                        if (parts.Length >= 3)
+                        string line = _mediaPsProcess.StandardOutput.ReadLine();
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+
+                        if (line == "NONE")
                         {
-                            string p1 = parts.Skip(1).FirstOrDefault() ?? "";
+                            _nowPlayingTitle = "Ничего не играет";
+                            _nowPlayingArtist = "";
+                            _clearCoverFlag = true;
+                        }
+                        else if (line.StartsWith("TRACK|"))
+                        {
+                            var parts = line.Split(new[] { '|' }, 4);
+                            if (parts.Length >= 3)
+                            {
+                                string p1 = parts.Skip(1).FirstOrDefault() ?? "";
                                 string p2 = parts.Skip(2).FirstOrDefault() ?? "";
                                 string p3 = parts.Skip(3).FirstOrDefault() ?? "";
                                 _nowPlayingTitle = string.IsNullOrWhiteSpace(p1) ? "Без названия" : p1.Trim();
@@ -897,32 +897,49 @@ namespace RepoMenu
                 {
                     SendMediaKey(VK_VOLUME_UP);
                     PushToast("Громкость", "Громче", true);
-                }
-                DrawSectionHeader(210, w, "Оформление меню");
-                float prevOp = _menuOpacity;
-                _menuOpacity = DrawSliderRow(230, w, "Прозрачность окон", _menuOpacity, 0.45f, 1.0f, "{0:P0}");
-                if (!Mathf.Approximately(prevOp, _menuOpacity))
-                {
-                    RebuildDynamicTextures();
-                }
-                GUI.Label(new Rect(14, 264, w - 28, 16), "Цвет акцента", _styleTrackSub);
-                float cBtnW = (w - 44f) / 5f;
-                for (int i = 0; i < 5; i++)
-                {
-                    Rect cRect = new Rect(14 + i * (cBtnW + 4f), 284f, cBtnW, 24f);
-                    bool selected = (_accentColorIndex == i);
-                    GUI.DrawTexture(cRect, selected ? _texCursor : _texBorder);
+                    DrawSectionHeader(210, w, "Оформление меню");
+                    float prevOp = _menuOpacity;
+                    _menuOpacity = DrawSliderRow(230, w, "Прозрачность окон", _menuOpacity, 0.45f, 1.0f, "{0:P0}");
+                    if (!Mathf.Approximately(prevOp, _menuOpacity))
+                    {
+                        RebuildDynamicTextures();
+                    }
+
+                    GUI.Label(new Rect(14, 264, w - 28, 16), "Цвет акцента", _styleTrackSub);
+                    float cBtnW = (w - 44f) / 5f;
+                    for (int i = 0; i < 5; i++)
+                    {
+                        Rect cRect = new Rect(14 + i * (cBtnW + 4f), 284f, cBtnW, 24f);
+                        bool selected = (_accentColorIndex == i);
+                        GUI.DrawTexture(cRect, selected ? _texCursor : _texBorder);
+                        var swatchTex = MakeTex(AccentColors[i]);
+                        GUI.DrawTexture(new Rect(cRect.x + 2f, cRect.y + 2f, cRect.width - 4f, cRect.height - 4f), swatchTex);
+                        UnityEngine.Object.Destroy(swatchTex);
+
+                        if (GUI.Button(cRect, GUIContent.none, GUIStyle.none))
+                        {
+                            _accentColorIndex = i;
+                            RebuildDynamicTextures();
+                            MarkConfigDirty();
+                            PushToast("Цвет акцента", AccentNames[i], true);
+                        }
+                    }
+
                     if (DrawStyledButton(new Rect(14, 320, w - 28, 28), "Обновить список лута для спавна"))
                     {
                         RefreshSpawnPrefabsList();
+                        PushToast("Спавнер", $"Найдено префабов: {_spawnPrefabs.Count}", true);
                     }
                 }
+
                 GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
             }
         }
+
         private void DrawSplashScreen()
         {
             float progress = Mathf.Clamp01(1f - (_splashTimer / SplashDuration));
+
             float fade = _splashTimer < 0.4f ? Mathf.Clamp01(_splashTimer / 0.4f) : Mathf.Clamp01(progress * 5f);
 
             Color prevCol = GUI.color;
