@@ -194,14 +194,44 @@ namespace RepoMenu
             _fullbrightLight.transform.position = target.position + Vector3.up * 0.5f;
         }
 
+        private Camera _noFogCamera;
+        private float _noFogOriginalFarClip;
+        private const float NoFogFarClip = 1000f;
+
+        private void RestoreNoFogCamera()
+        {
+            Camera camera = _noFogCamera;
+            _noFogCamera = null;
+
+            if (camera != null && Mathf.Approximately(camera.farClipPlane, NoFogFarClip))
+                camera.farClipPlane = _noFogOriginalFarClip;
+        }
+
+        private void ApplyNoFogCamera()
+        {
+            Camera camera = Camera.main;
+            if (_noFogCamera != camera)
+                RestoreNoFogCamera();
+
+            if (camera == null || camera.farClipPlane >= NoFogFarClip) return;
+
+            _noFogCamera = camera;
+            _noFogOriginalFarClip = camera.farClipPlane;
+            camera.farClipPlane = NoFogFarClip;
+        }
+
         private void SetNoFog(bool state)
         {
             _noFogOn = state;
             MarkConfigDirty();
             PushToast("Чёрный туман", _noFogOn ? "Отключён (ясный обзор)" : "Стандартный", _noFogOn);
 
+            if (!_noFogOn)
+                RestoreNoFogCamera();
+
             if (!_noFogOn && _origFogSaved)
             {
+                _origFogSaved = false;
                 RenderSettings.fog = _origFogEnabled;
                 RenderSettings.fogDensity = _origFogDensity;
                 RenderSettings.fogStartDistance = _origFogStart;
@@ -245,10 +275,7 @@ namespace RepoMenu
                 }
             }
 
-            if (Camera.main != null && Camera.main.farClipPlane < 1000f)
-            {
-                Camera.main.farClipPlane = 1000f;
-            }
+            ApplyNoFogCamera();
         }
 
         private void UpdateNoShake()
@@ -431,7 +458,7 @@ namespace RepoMenu
 
             cam.orthographic = true;
             cam.orthographicSize = _orthoSize;
-            cam.nearClipPlane = -50f;
+            cam.nearClipPlane = _origNearClip > 0.01f ? _origNearClip : 0.1f;
         }
 
 

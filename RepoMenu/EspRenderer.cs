@@ -46,6 +46,11 @@ namespace RepoMenu
         }
         private readonly System.Collections.Generic.Dictionary<int, Transform> _enemyBodyCache = new System.Collections.Generic.Dictionary<int, Transform>();
 
+        private void ResetEnemyBodyCache()
+        {
+            _enemyBodyCache.Clear();
+        }
+
         private Transform GetEnemyBodyTransform(Component enemy)
         {
             int id = enemy.GetInstanceID();

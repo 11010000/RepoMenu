@@ -41,6 +41,8 @@ namespace RepoMenu
         private bool _col2Collapsed = false;
         private bool _col3Collapsed = false;
         private bool _col4Collapsed = false;
+        private Rect _stylePanelRect = new Rect(825, 300, 255, 192);
+        private bool _stylePanelCollapsed;
 
         // Вкладки внутри карточек (0 = Основные, 1 = Доп. / Визуал)
         private int _col2Tab = 0;
@@ -87,8 +89,22 @@ namespace RepoMenu
         // Данные трека и обложка
         private volatile string _nowPlayingTitle = "Ожидание трека...";
         private volatile string _nowPlayingArtist = "";
-        private volatile byte[] _pendingCoverBytes = null;
-        private volatile bool _clearCoverFlag = false;
+        private sealed class MediaFrame
+        {
+            public readonly string Title;
+            public readonly string Artist;
+            public readonly byte[] Cover;
+
+            public MediaFrame(string title, string artist, byte[] cover)
+            {
+                Title = title;
+                Artist = artist;
+                Cover = cover;
+            }
+        }
+
+        private MediaFrame _pendingMediaFrame;
+        private readonly object _mediaGate = new object();
         private Texture2D _coverTexture = null;
         private MethodInfo _loadImageMethod;
 
@@ -115,9 +131,13 @@ namespace RepoMenu
             if (_texBgCard != null) UnityEngine.Object.Destroy(_texBgCard);
             if (_texCoverAccent != null) UnityEngine.Object.Destroy(_texCoverAccent);
 
-            _texBgCard = MakeTex(new Color(0.08f, 0.085f, 0.09f, _menuOpacity));
+            _texBgCard = MakeTex(_winterTheme
+                ? new Color(0.055f, 0.105f, 0.18f, _menuOpacity)
+                : new Color(0.08f, 0.085f, 0.09f, _menuOpacity));
             Color ac = AccentColors.ElementAtOrDefault(_accentColorIndex);
             if (ac.a <= 0f) ac = AccentColors.First();
+            if (_winterTheme)
+                ac = Color.Lerp(ac, new Color(0.65f, 0.89f, 1f, 1f), 0.72f);
             _texCoverAccent = MakeTex(ac);
 
             if (_styleMetrics != null) _styleMetrics.normal.textColor = ac;
@@ -126,30 +146,38 @@ namespace RepoMenu
 
         private void StartMediaWatcher()
         {
-            if (_mediaWatcherRunning) return;
-            _mediaWatcherRunning = true;
-
-            _mediaReaderThread = new Thread(() =>
+            lock (_mediaGate)
             {
-                try
-                {
+                if (_mediaReaderThread != null && _mediaReaderThread.IsAlive) return;
+                _mediaWatcherRunning = true;
+                _mediaReaderThread = new Thread(ReadMediaWorker) { IsBackground = true };
+                _mediaReaderThread.Start();
+            }
+        }
+
+        private void ReadMediaWorker()
+        {
+            Process process = null;
+            try
+            {
                     string psScript =
                         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
                         "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
                         "$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]; " +
                         "$null = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType=WindowsRuntime]; " +
+                        "$null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime]; " +
                         "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters().ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1); " +
                         "function Await($op, $type) { $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op)).GetAwaiter().GetResult() }; " +
-                        "$lastTitle = ''; $hasCover = $false; " +
+                        "$lastTitle = ''; $lastArtist = ''; $lastSource = ''; $hasCover = $false; " +
                         "while ($true) { " +
                         "  try { " +
                         "    $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); " +
                         "    $session = $mgr.GetCurrentSession(); " +
                         "    if ($session) { " +
                         "      $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); " +
-                        "      $t = $props.Title; $a = $props.Artist; " +
-                        "      if ($t) { " +
-                        "        if ($t -ne $lastTitle) { $lastTitle = $t; $hasCover = $false; } " +
+                        "      $t = $props.Title; $a = $props.Artist; $source = $session.SourceAppUserModelId; " +
+                        "      if ($t -or $a) { " +
+                        "        if ($t -cne $lastTitle -or $a -cne $lastArtist -or $source -cne $lastSource) { $lastTitle = $t; $lastArtist = $a; $lastSource = $source; $hasCover = $false; } " +
                         "        if (-not $hasCover) { " +
                         "          $b64 = ''; " +
                         "          if ($props.Thumbnail) { " +
@@ -157,7 +185,7 @@ namespace RepoMenu
                         "              $stream = Await ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); " +
                         "              $size = [uint32]$stream.Size; " +
                         "              if ($size -gt 0 -and $size -lt 2097152) { " +
-                        "                $reader = New-Object Windows.Storage.Streams.DataReader($stream.GetInputStreamAt(0)); " +
+                        "                $reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0)); " +
                         "                $null = Await ($reader.LoadAsync($size)) ([uint32]); " +
                         "                $bytes = New-Object byte[] $size; " +
                         "                $reader.ReadBytes($bytes); " +
@@ -166,7 +194,7 @@ namespace RepoMenu
                         "              } " +
                         "            } catch {} " +
                         "          } " +
-                        "          Write-Output ('TRACK|' + ($t -replace '\\|',' ') + '|' + ($a -replace '\\|',' ') + '|' + $b64); " +
+                        "          Write-Output ('TRACK|' + ($t -replace '[|\\r\\n]',' ') + '|' + ($a -replace '[|\\r\\n]',' ') + '|' + $b64); " +
                         "        } " +
                         "      } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
                         "    } else { $lastTitle = ''; $hasCover = $false; Write-Output 'NONE'; } " +
@@ -174,117 +202,257 @@ namespace RepoMenu
                         "  Start-Sleep -Seconds 2; " +
                         "}";
 
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{psScript}\"",
-                        RedirectStandardOutput = true,
-                        StandardOutputEncoding = System.Text.Encoding.UTF8,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
 
-                    _mediaPsProcess = Process.Start(psi);
-                    while (_mediaWatcherRunning && _mediaPsProcess != null && !_mediaPsProcess.HasExited)
-                    {
-                        string line = _mediaPsProcess.StandardOutput.ReadLine();
-                        if (string.IsNullOrWhiteSpace(line)) continue;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = System.IO.Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.System),
+                        @"WindowsPowerShell\v1.0\powershell.exe"),
+                    Arguments = "-NoProfile -NonInteractive -EncodedCommand " +
+                        Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(psScript)),
+                    RedirectStandardOutput = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
 
-                        if (line == "NONE")
-                        {
-                            _nowPlayingTitle = "Ничего не играет";
-                            _nowPlayingArtist = "";
-                            _clearCoverFlag = true;
-                        }
-                        else if (line.StartsWith("TRACK|"))
-                        {
-                            var parts = line.Split(new[] { '|' }, 4);
-                            if (parts.Length >= 3)
-                            {
-                                string p1 = parts.Skip(1).FirstOrDefault() ?? "";
-                                string p2 = parts.Skip(2).FirstOrDefault() ?? "";
-                                string p3 = parts.Skip(3).FirstOrDefault() ?? "";
-                                _nowPlayingTitle = string.IsNullOrWhiteSpace(p1) ? "Без названия" : p1.Trim();
-                                _nowPlayingArtist = p2.Trim();
-                                if (!string.IsNullOrWhiteSpace(p3))
-                                {
-                                    try
-                                    {
-                                        _pendingCoverBytes = Convert.FromBase64String(p3.Trim());
-                                    }
-                                    catch
-                                    {
-                                        _clearCoverFlag = true;
-                                    }
-                                }
-                                else
-                                {
-                                    _clearCoverFlag = true;
-                                }
-                            }
-                        }
+                lock (_mediaGate)
+                {
+                    if (!_mediaWatcherRunning) return;
+                    process = Process.Start(psi);
+                    _mediaPsProcess = process;
+                }
+
+                if (process == null) return;
+
+                while (_mediaWatcherRunning)
+                {
+                    string line = process.StandardOutput.ReadLine();
+                    if (line == null) break;
+                    MediaFrame frame = ParseMediaFrame(line);
+                    if (frame == null) continue;
+
+                    lock (_mediaGate)
+                    {
+                        if (_mediaWatcherRunning)
+                            Interlocked.Exchange(ref _pendingMediaFrame, frame);
                     }
                 }
-                catch
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("Media watcher: {0}", ex.Message);
+            }
+            finally
+            {
+                lock (_mediaGate)
                 {
-                    _nowPlayingTitle = "Медиа-управление активно";
+                    if (_mediaWatcherRunning)
+                        Interlocked.Exchange(ref _pendingMediaFrame,
+                            new MediaFrame("едиасессия недоступна", "", null));
+
+                    _mediaWatcherRunning = false;
+                    _mediaPsProcess = null;
+                    TryKillMediaProcess(process);
+                    process?.Dispose();
                 }
-            });
-            _mediaReaderThread.IsBackground = true;
-            _mediaReaderThread.Start();
+            }
         }
-        private void StopMediaWatcher()
+
+        private static MediaFrame ParseMediaFrame(string line)
         {
-            _mediaWatcherRunning = false;
+            if (line == "NONE")
+                return new MediaFrame("ичего не играет", "", null);
+            if (!line.StartsWith("TRACK|", StringComparison.Ordinal))
+                return null;
+
+            var parts = line.Split(new[] { '|' }, 4);
+            if (parts.Length < 3) return null;
+
+            byte[] cover = null;
+            if (parts.Length == 4 && parts[3].Length != 0)
+            {
+                try { cover = Convert.FromBase64String(parts[3]); }
+                catch (FormatException) { }
+            }
+
+            string title = string.IsNullOrWhiteSpace(parts[1])
+                ? "ез названия" : parts[1].Trim();
+            return new MediaFrame(title, parts[2].Trim(), cover);
+        }
+
+        private static void TryKillMediaProcess(Process process)
+        {
+            if (process == null) return;
             try
             {
-                if (_mediaPsProcess != null && !_mediaPsProcess.HasExited)
-                    _mediaPsProcess.Kill();
+                if (!process.HasExited) process.Kill();
             }
-            catch { }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("Media watcher: {0}", ex.Message);
+            }
         }
+
+        private void StopMediaWatcher()
+        {
+            lock (_mediaGate)
+            {
+                _mediaWatcherRunning = false;
+                TryKillMediaProcess(_mediaPsProcess);
+                Interlocked.Exchange(ref _pendingMediaFrame, null);
+            }
+            ClearMediaCover();
+        }
+
+        private void ClearMediaCover()
+        {
+            if (_coverTexture != null)
+                UnityEngine.Object.Destroy(_coverTexture);
+            _coverTexture = null;
+        }
+
         private void UpdateCoverTexture()
         {
-            if (_clearCoverFlag)
+            MediaFrame frame = Interlocked.Exchange(ref _pendingMediaFrame, null);
+            if (frame == null) return;
+
+            _nowPlayingTitle = frame.Title;
+            _nowPlayingArtist = frame.Artist;
+
+            if (frame.Cover == null)
             {
-                _clearCoverFlag = false;
-                if (_coverTexture != null)
-                {
-                    UnityEngine.Object.Destroy(_coverTexture);
-                    _coverTexture = null;
-                }
+                ClearMediaCover();
+                return;
             }
-            byte[] data = _pendingCoverBytes;
-            if (data != null)
+
+            try
             {
-                _pendingCoverBytes = null;
-                try
+                if (_loadImageMethod == null)
                 {
-                    if (_loadImageMethod == null)
+                    foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
                     {
-                        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                        {
-                            var imgConvType = asm.GetType("UnityEngine.ImageConversion");
-                            if (imgConvType != null)
-                            {
-                                _loadImageMethod = imgConvType.GetMethod("LoadImage", new[] { typeof(Texture2D), typeof(byte[]) });
-                                if (_loadImageMethod != null) break;
-                            }
-                        }
-                    }
-                    if (_loadImageMethod != null)
-                    {
-                        if (_coverTexture == null)
-                        {
-                            _coverTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                            _coverTexture.hideFlags = HideFlags.HideAndDontSave;
-                        }
-                        _loadImageMethod.Invoke(null, new object[] { _coverTexture, data });
+                        var type = assembly.GetType("UnityEngine.ImageConversion");
+                        _loadImageMethod = type?.GetMethod("LoadImage",
+                            new[] { typeof(Texture2D), typeof(byte[]), typeof(bool) })
+                            ?? type?.GetMethod("LoadImage",
+                                new[] { typeof(Texture2D), typeof(byte[]) });
+                        if (_loadImageMethod != null) break;
                     }
                 }
-                catch { }
+
+                if (_loadImageMethod == null)
+                {
+                    ClearMediaCover();
+                    return;
+                }
+
+                if (_coverTexture == null)
+                {
+                    _coverTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                    _coverTexture.hideFlags = HideFlags.HideAndDontSave;
+                }
+
+                if (!Equals(_loadImageMethod.Invoke(null,
+                        (_loadImageMethod.GetParameters().Length == 3 ? new object[] { _coverTexture, frame.Cover, false } : new object[] { _coverTexture, frame.Cover })), true))
+                    ClearMediaCover();
+            }
+            catch (Exception ex)
+            {
+                ClearMediaCover();
+                System.Diagnostics.Trace.TraceWarning("Media cover: {0}", ex.Message);
             }
         }
+
+        private bool _winterTheme;
+
+        private static void SetMenuThemePixel(Texture2D texture, Color color)
+        {
+            if (texture == null) return;
+            texture.SetPixel(0, 0, color);
+            texture.Apply();
+        }
+
+        private void ApplyMenuPalette()
+        {
+            SetMenuThemePixel(_texBackdrop, _winterTheme
+                ? new Color(0.025f, 0.065f, 0.125f, 0.66f)
+                : new Color(0.02f, 0.02f, 0.03f, 0.58f));
+            SetMenuThemePixel(_texBgHeader, _winterTheme
+                ? new Color(0.10f, 0.20f, 0.33f, 0.98f)
+                : new Color(0.11f, 0.115f, 0.12f, 0.98f));
+            SetMenuThemePixel(_texBorder, _winterTheme
+                ? new Color(0.33f, 0.54f, 0.72f, 1f)
+                : new Color(0.22f, 0.23f, 0.25f, 1f));
+            SetMenuThemePixel(_texHover, _winterTheme
+                ? new Color(0.16f, 0.29f, 0.43f, 1f)
+                : new Color(0.17f, 0.17f, 0.19f, 1f));
+            SetMenuThemePixel(_texActiveRow, _winterTheme
+                ? new Color(0.12f, 0.23f, 0.36f, 1f)
+                : new Color(0.14f, 0.145f, 0.16f, 1f));
+            SetMenuThemePixel(_texBtnBg, _winterTheme
+                ? new Color(0.10f, 0.18f, 0.29f, 1f)
+                : new Color(0.12f, 0.12f, 0.14f, 1f));
+            SetMenuThemePixel(_texSliderTrack, _winterTheme
+                ? new Color(0.11f, 0.20f, 0.31f, 1f)
+                : new Color(0.15f, 0.16f, 0.18f, 1f));
+
+            _styleSectionLabel.normal.textColor = _winterTheme
+                ? new Color(0.68f, 0.82f, 0.94f)
+                : new Color(0.45f, 0.46f, 0.49f);
+        }
+
+        private void DrawMenuThemeButton(float width)
+        {
+            string label = _winterTheme ? "\u0422\u0435\u043C\u0430: \u0417\u0438\u043C\u0430" : "\u0422\u0435\u043C\u0430: \u041A\u043B\u0430\u0441\u0441\u0438\u043A\u0430";
+            if (!DrawStyledButton(new Rect(14f, 154f, width - 28f, 26f), label))
+                return;
+
+            _winterTheme = !_winterTheme;
+            ApplyMenuPalette();
+            RebuildDynamicTextures();
+            MarkConfigDirty();
+        }
+
+        private void DrawWinterSnow(Rect area)
+        {
+            if (!_isOpen || !_winterTheme || Event.current.type != EventType.Repaint)
+                return;
+
+            Color previousColor = GUI.color;
+            Texture2D pixel = Texture2D.whiteTexture;
+            float time = Time.unscaledTime;
+            float travel = area.height + 16f;
+
+            for (int i = 0; i < 72; i++)
+            {
+                float seed = Mathf.Repeat(i * 0.618034f, 1f);
+                float phase = Mathf.Repeat(i * 0.414214f + 0.27f, 1f);
+                float drift = Mathf.Sin(time * (0.6f + seed) + i) * 15f;
+                float x = area.x + seed * area.width + drift;
+                float y = area.y - 8f +
+                    Mathf.Repeat(phase * travel + time * (18f + seed * 38f), travel);
+
+                bool large = i % 6 == 0;
+                GUI.color = new Color(0.86f, 0.95f, 1f,
+                    previousColor.a * (large ? 0.70f : 0.26f + seed * 0.28f));
+
+                if (large)
+                {
+                    GUI.DrawTexture(new Rect(x - 2f, y, 5f, 1f), pixel);
+                    GUI.DrawTexture(new Rect(x, y - 2f, 1f, 5f), pixel);
+                }
+                else
+                {
+                    float size = 1.5f + seed * 1.5f;
+                    GUI.DrawTexture(new Rect(x, y, size, size), pixel);
+                }
+            }
+
+            GUI.color = previousColor;
+        }
+
         private Texture2D MakeTex(Color col)
         {
             var tex = new Texture2D(1, 1);
@@ -345,6 +513,7 @@ namespace RepoMenu
             _styleActiveHudItem.normal.textColor = new Color(0.92f, 0.94f, 0.98f);
             _styleAlertText = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             _styleAlertText.normal.textColor = new Color(1f, 0.88f, 0.88f);
+            ApplyMenuPalette();
             RebuildDynamicTextures();
             _stylesInited = true;
         }
@@ -352,29 +521,29 @@ namespace RepoMenu
         {
             var list = new List<string>();
 
-            if (_godModeOn) list.Add("Бессмертие");
-            if (_infStaminaOn) list.Add("Беск. стамина");
-            if (_infBatteryOn) list.Add("Беск. батарея");
-            if (_antiRagdollOn) list.Add("Anti-Ragdoll");
-            if (_noFallDamageOn) list.Add("Без урона падения");
-            if (_speedHackOn) list.Add($"Бег ({_speedMultiplier:F1}x)");
-            if (_superJumpOn) list.Add($"Прыжок ({_jumpMultiplier:F1}x)");
-            if (_superGrabOn) list.Add($"Захват ({_grabRangeValue:F0}м)");
-            if (_customFovOn) list.Add($"FOV ({_fovValue:F0}°)");
-            if (_orthoCamOn) list.Add($"Орто-камера ({_orthoSize:F1})");
-            if (_unbreakableLootOn) list.Add("Неразбиваемый лут");
-            if (_noFogOn) list.Add("Без тумана");
-            if (_fullbrightOn) list.Add("Fullbright");
-            if (_noShakeOn) list.Add("Без тряски камеры");
-            if (_noclipOn) list.Add("Полёт / Noclip");
-            if (_pingZeroOn) list.Add("Нулевой пинг");
-            if (_patchShareOn) list.Add("SharePermissions");
-            if (_hadsetBypassOn) list.Add("Hadset Bypass");
-            if (_freezeEnemiesOn) list.Add("Заморозка монстров");
-            if (_espPlayersOn) list.Add("ESP: Игроки");
-            if (_espEnemiesOn) list.Add("ESP: Враги");
-            if (_espItemsOn) list.Add("ESP: Предметы");
-            if (_espExtractionOn) list.Add("ESP: Точки сдачи");
+            if (_godModeOn && !_repoHudHidden.Contains("god_mode")) list.Add("Бессмертие");
+            if (_infStaminaOn && !_repoHudHidden.Contains("inf_stamina")) list.Add("Беск. стамина");
+            if (_infBatteryOn && !_repoHudHidden.Contains("inf_battery")) list.Add("Беск. батарея");
+            if (_antiRagdollOn && !_repoHudHidden.Contains("anti_ragdoll")) list.Add("Anti-Ragdoll");
+            if (_noFallDamageOn && !_repoHudHidden.Contains("no_fall")) list.Add("Без урона падения");
+            if (_speedHackOn && !_repoHudHidden.Contains("speed_hack")) list.Add($"Бег ({_speedMultiplier:F1}x)");
+            if (_superJumpOn && !_repoHudHidden.Contains("super_jump")) list.Add($"Прыжок ({_jumpMultiplier:F1}x)");
+            if (_superGrabOn && !_repoHudHidden.Contains("super_grab")) list.Add($"Захват ({_grabRangeValue:F0}м)");
+            if (_customFovOn && !_repoHudHidden.Contains("custom_fov")) list.Add($"FOV ({_fovValue:F0}°)");
+            if (_orthoCamOn && !_repoHudHidden.Contains("ortho_cam")) list.Add($"Орто-камера ({_orthoSize:F1})");
+            if (_unbreakableLootOn && !_repoHudHidden.Contains("unbreakable")) list.Add("Неразбиваемый лут");
+            if (_noFogOn && !_repoHudHidden.Contains("no_fog")) list.Add("Без тумана");
+            if (_fullbrightOn && !_repoHudHidden.Contains("fullbright")) list.Add("Fullbright");
+            if (_noShakeOn && !_repoHudHidden.Contains("no_shake")) list.Add("Без тряски камеры");
+            if (_noclipOn && !_repoHudHidden.Contains("noclip")) list.Add("Полёт / Noclip");
+            if (_pingZeroOn && !_repoHudHidden.Contains("ping_zero")) list.Add("Нулевой пинг");
+            if (_patchShareOn && !_repoHudHidden.Contains("patch_share")) list.Add("SharePermissions");
+            if (_hadsetBypassOn && !_repoHudHidden.Contains("hadset_bypass")) list.Add("Hadset Bypass");
+            if (_freezeEnemiesOn && !_repoHudHidden.Contains("freeze_enemies")) list.Add("Заморозка монстров");
+            if (_espPlayersOn && !_repoHudHidden.Contains("esp_players")) list.Add("ESP: Игроки");
+            if (_espEnemiesOn && !_repoHudHidden.Contains("esp_enemies")) list.Add("ESP: Враги");
+            if (_espItemsOn && !_repoHudHidden.Contains("esp_items")) list.Add("ESP: Предметы");
+            if (_espExtractionOn && !_repoHudHidden.Contains("esp_extract")) list.Add("ESP: Точки сдачи");
             return list;
         }
         private void OnGUI()
@@ -429,6 +598,7 @@ namespace RepoMenu
             Rect fullScreen = new Rect(0, 0, Screen.width, Screen.height);
 
             GUI.DrawTexture(fullScreen, _texBackdrop);
+            DrawWinterSnow(fullScreen);
             if (_isOpen)
                 GUI.Button(fullScreen, GUIContent.none, GUIStyle.none);
             // 6. Основные окна меню
@@ -448,9 +618,13 @@ namespace RepoMenu
             _col3Rect = GUI.Window(9904, _col3Rect, DrawCol3World, GUIContent.none, GUIStyle.none);
             if (_col3Rect.position != prevC3.position) MarkConfigDirty();
             Rect prevC4 = _col4Rect;
-            _col4Rect.height = _col4Collapsed ? 34f : 385f;
+            _col4Rect.height = _col4Collapsed ? 34f : 214f;
             _col4Rect = GUI.Window(9905, _col4Rect, DrawCol4Media, GUIContent.none, GUIStyle.none);
             if (_col4Rect.position != prevC4.position) MarkConfigDirty();
+            Rect prevStyle = _stylePanelRect;
+            _stylePanelRect.height = _stylePanelCollapsed ? 34f : 192f;
+            _stylePanelRect = GUI.Window(9907, _stylePanelRect, DrawStylePanel, GUIContent.none, GUIStyle.none);
+            if (_stylePanelRect.position != prevStyle.position) MarkConfigDirty();
             // 7. Кастомный курсор поверх всего
             if (_isOpen)
             {
@@ -459,15 +633,18 @@ namespace RepoMenu
                 GUI.Label(new Rect(mPos.x - 2, mPos.y - 4, 24, 24), "↖", _styleCursor);
             }
             GUI.color = prevColor;
+            Event mouseEvent = Event.current;
+            if (mouseEvent.isMouse || mouseEvent.type == EventType.ScrollWheel)
+                mouseEvent.Use();
         }
         private void DrawActiveHud(List<string> items, bool draggable)
 
         {
             float w = _activeListRect.width;
             float h = _activeListRect.height;
-            GUI.DrawTexture(new Rect(0, 0, w, h), _texBorder);
+            DrawRepoOutline(w, h);
             GUI.DrawTexture(new Rect(1, 1, w - 2, h - 2), _texBgCard);
-            GUI.DrawTexture(new Rect(1, 1, w - 2, 22), _texBgHeader);
+            DrawRepoHeader(new Rect(1, 1, w - 2, 22));
             GUI.DrawTexture(new Rect(w - 3, 1, 2, h - 2), _texCoverAccent);
             GUI.Label(new Rect(8, 1, w - 18, 22), "АКТИВНЫЕ ФУНКЦИИ", _styleSectionLabel);
             for (int i = 0; i < items.Count; i++)
@@ -499,9 +676,9 @@ namespace RepoMenu
         private void DrawCardFrame(Rect rect, string title, ref bool collapsed, out bool closeClicked)
         {
             closeClicked = false;
-            GUI.DrawTexture(new Rect(0, 0, rect.width, rect.height), _texBorder);
+            DrawRepoOutline(rect.width, rect.height);
             GUI.DrawTexture(new Rect(1, 1, rect.width - 2, rect.height - 2), _texBgCard);
-            GUI.DrawTexture(new Rect(1, 1, rect.width - 2, 32), _texBgHeader);
+            DrawRepoHeader(new Rect(1, 1, rect.width - 2, 32));
             if (!collapsed)
                 GUI.DrawTexture(new Rect(1, 33, rect.width - 2, 1), _texBorder);
             GUI.Label(new Rect(14, 1, rect.width - 70, 32), title, _styleCardTitle);
@@ -526,11 +703,11 @@ namespace RepoMenu
             Rect r2 = new Rect(12f + tabW, y, tabW, 24f);
             GUI.DrawTexture(r1, currentTab == 0 ? _texActiveRow : _texBtnBg);
             if (currentTab == 0) GUI.DrawTexture(new Rect(r1.x, r1.yMax - 2f, r1.width, 2f), _texCoverAccent);
-            GUI.Label(r1, tab1, currentTab == 0 ? _styleItemActive : _styleHeaderBtn);
+            GUI.Label(r1, tab1, RepoTabLabel(tab1, tabW, currentTab == 0));
             if (GUI.Button(r1, GUIContent.none, GUIStyle.none)) currentTab = 0;
             GUI.DrawTexture(r2, currentTab == 1 ? _texActiveRow : _texBtnBg);
             if (currentTab == 1) GUI.DrawTexture(new Rect(r2.x, r2.yMax - 2f, r2.width, 2f), _texCoverAccent);
-            GUI.Label(r2, tab2, currentTab == 1 ? _styleItemActive : _styleHeaderBtn);
+            GUI.Label(r2, tab2, RepoTabLabel(tab2, tabW, currentTab == 1));
             if (GUI.Button(r2, GUIContent.none, GUIStyle.none)) currentTab = 1;
             return currentTab;
         }
@@ -562,48 +739,102 @@ namespace RepoMenu
         }
         private bool DrawToggleRow(float y, float width, string label, bool state, string actionId)
         {
-            Rect rowRect = new Rect(6, y, width - 12, 26);
-            bool hovered = rowRect.Contains(Event.current.mousePosition);
-            if (hovered) GUI.DrawTexture(rowRect, _texHover);
-            else if (state) GUI.DrawTexture(rowRect, _texActiveRow);
-            if (hovered && Event.current.type == EventType.MouseDown && Event.current.button == 2)
+            Rect row = new Rect(6, y, width - 12, 26);
+            bool hovered = row.Contains(Event.current.mousePosition);
+            if (hovered || state) GUI.DrawTexture(row, hovered ? _texHover : _texActiveRow);
+            if (hovered) CaptureRepoBind(actionId);
+            GUI.Label(new Rect(14, y, width - 105, 26),
+                state ? "\u2713 " + label : label, state ? _styleItemActive : _styleItemText);
+            DrawRepoBind(new Rect(width - 90, y + 2, 64, 22), actionId);
+            if (DrawStyledButton(new Rect(width - 24, y + 2, 18, 22),
+                _repoHudHidden.Contains(actionId) ? "\u25CB" : "\u25C9"))
             {
-                _bindingTargetId = actionId;
-                PushToast("Назначение бинда", "Нажмите клавишу (ESC - сброс)", true);
-                Event.current.Use();
+                if (!_repoHudHidden.Add(actionId)) _repoHudHidden.Remove(actionId);
+                MarkConfigDirty();
             }
-            string bindText = GetBindLabel(actionId);
-            float rightOffset = state ? 34f : 14f;
-            GUI.Label(new Rect(14, y, width - 85, 26), label, state ? _styleItemActive : _styleItemText);
-            if (!string.IsNullOrEmpty(bindText))
-            {
-                GUI.Label(new Rect(width - 95, y, 95 - rightOffset, 26), $"[{bindText}]", _styleBindTag);
-            }
-            if (state)
-                GUI.Label(new Rect(width - 34, y, 20, 26), "✓", _styleCheckmark);
-            if (GUI.Button(rowRect, GUIContent.none, GUIStyle.none))
-                return !state;
-            return state;
+            return GUI.Button(new Rect(6, y, width - 97, 26), GUIContent.none, GUIStyle.none)
+                ? !state : state;
         }
+
         private bool DrawActionRow(float y, float width, string label, string actionId)
         {
-            Rect rowRect = new Rect(6, y, width - 12, 26);
-            bool hovered = rowRect.Contains(Event.current.mousePosition);
-            if (hovered) GUI.DrawTexture(rowRect, _texHover);
-            if (hovered && Event.current.type == EventType.MouseDown && Event.current.button == 2)
+            Rect row = new Rect(6, y, width - 12, 26);
+            bool hovered = row.Contains(Event.current.mousePosition);
+            if (hovered)
             {
-                _bindingTargetId = actionId;
-                PushToast("Назначение бинда", "Нажмите клавишу (ESC - сброс)", true);
-                Event.current.Use();
+                GUI.DrawTexture(row, _texHover);
+                CaptureRepoBind(actionId);
             }
-            string bindText = GetBindLabel(actionId);
-            GUI.Label(new Rect(14, y, width - 85, 26), label, hovered ? _styleItemActive : _styleItemText);
-            if (!string.IsNullOrEmpty(bindText))
-            {
-                GUI.Label(new Rect(width - 85, y, 71, 26), $"[{bindText}]", _styleBindTag);
-            }
-            return GUI.Button(rowRect, GUIContent.none, GUIStyle.none);
+            GUI.Label(new Rect(14, y, width - 84, 26), label,
+                hovered ? _styleItemActive : _styleItemText);
+            DrawRepoBind(new Rect(width - 70, y + 2, 64, 22), actionId);
+            return GUI.Button(new Rect(6, y, width - 77, 26), GUIContent.none, GUIStyle.none);
         }
+
+        private readonly HashSet<string> _repoHudHidden = new HashSet<string>(StringComparer.Ordinal);
+        private GUIStyle _repoTabSelected;
+        private GUIStyle _repoTabNormal;
+
+        private GUIStyle RepoTabLabel(string text, float width, bool selected)
+        {
+            if (_repoTabSelected == null)
+            {
+                _repoTabSelected = new GUIStyle(_styleMediaBtn);
+                _repoTabNormal = new GUIStyle(_styleHeaderBtn);
+            }
+            GUIStyle style = selected ? _repoTabSelected : _repoTabNormal;
+            style.alignment = TextAnchor.MiddleCenter;
+            style.wordWrap = false;
+            style.padding = new RectOffset(1, 1, 0, 0);
+            style.fontSize = 12;
+            var content = new GUIContent(text);
+            while (style.fontSize > 8 && style.CalcSize(content).x > width)
+                style.fontSize--;
+            return style;
+        }
+
+        private void DrawRepoOutline(float w, float h)
+        {
+            GUI.DrawTexture(new Rect(0, 0, w, 1), _texBorder);
+            GUI.DrawTexture(new Rect(0, h - 1, w, 1), _texBorder);
+            GUI.DrawTexture(new Rect(0, 1, 1, h - 2), _texBorder);
+            GUI.DrawTexture(new Rect(w - 1, 1, 1, h - 2), _texBorder);
+        }
+
+        private void DrawRepoHeader(Rect rect)
+        {
+            Color old = GUI.color;
+            GUI.color = new Color(old.r, old.g, old.b, old.a * _menuOpacity);
+            GUI.DrawTexture(rect, _texBgHeader, ScaleMode.StretchToFill, true);
+            GUI.color = old;
+        }
+
+        private void CaptureRepoBind(string id)
+        {
+            Event e = Event.current;
+            if (e.type != EventType.MouseDown || e.button != 2) return;
+            _bindingTargetId = id;
+            e.Use();
+        }
+
+        private void DrawRepoBind(Rect rect, string id)
+        {
+            string key = GetBindLabel(id);
+            string tag = string.IsNullOrEmpty(key) ? "[+]" : "[" + key + "]";
+            if (rect.Contains(Event.current.mousePosition))
+                GUI.DrawTexture(rect, _texHover);
+
+            GUI.Label(rect, new GUIContent(tag, tag), _styleBindTag);
+            if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
+                _bindingTargetId = id;
+        }
+
+        private bool DrawRepoMediaButton(Rect rect, string label, string id)
+        {
+            if (rect.Contains(Event.current.mousePosition)) CaptureRepoBind(id);
+            return DrawStyledButton(rect, label);
+        }
+
         private bool DrawStyledButton(Rect rect, string label)
         {
             bool hovered = rect.Contains(Event.current.mousePosition);
@@ -616,8 +847,8 @@ namespace RepoMenu
         {
             float w = _topBarRect.width;
             float h = _topBarRect.height;
-            GUI.DrawTexture(new Rect(0, 0, w, h), _texBorder);
-            GUI.DrawTexture(new Rect(1, 1, w - 2, h - 2), _texBgHeader);
+            DrawRepoOutline(w, h);
+            DrawRepoHeader(new Rect(1, 1, w - 2, h - 2));
             GUI.Label(new Rect(14, 0, 100, h), "REPO MENU", _styleBrand);
             int pingVal = PhotonNetwork.InRoom ? PhotonNetwork.GetPing() : 0;
             GUI.Label(new Rect(112, 0, 145, h), $"FPS: {_currentFps}  |  PING: {pingVal}ms", _styleMetrics);
@@ -631,6 +862,8 @@ namespace RepoMenu
                 _col2Rect = new Rect(285, 75, 255, 515);
                 _col3Rect = new Rect(555, 75, 255, 515);
                 _col4Rect = new Rect(825, 75, 255, 385);
+                _stylePanelRect = new Rect(825, 300, 255, 192);
+                _stylePanelCollapsed = false;
                 _activeListRect = new Rect(Screen.width - 235f, 18f, 215f, 100f);
                 _col1Collapsed = _col2Collapsed = _col3Collapsed = _col4Collapsed = false;
                 MarkConfigDirty();
@@ -685,12 +918,12 @@ namespace RepoMenu
         }
         private void DrawCol2Players(int id)
         {
-            DrawCardFrame(_col2Rect, "Игрока", ref _col2Collapsed, out bool close);
+            DrawCardFrame(_col2Rect, "\u0418\u0433\u0440\u043E\u043A", ref _col2Collapsed, out bool close);
             if (close) _isOpen = false;
             if (!_col2Collapsed)
             {
                 float w = _col2Rect.width;
-                _col2Tab = DrawSubTabs(38f, w, _col2Tab, "Персонаж", "Движение и Камера");
+                _col2Tab = DrawSubTabs(38f, w, _col2Tab, "Персонаж", "\u0414\u0432\u0438\u0436\u0435\u043D\u0438\u0435 \u0438 \u043A\u0430\u043C\u0435\u0440\u0430");
                 if (_col2Tab == 0)
                 {
                     DrawSectionHeader(68, w, "Выживание и экипировка");
@@ -834,12 +1067,17 @@ namespace RepoMenu
                     }
                     if (DrawActionRow(230, w, "Заспавнить предмет", "spawn_item"))
                         RunSpawnSelectedItem();
-                    DrawSectionHeader(268, w, "Экономика и телепорт");
-                    if (DrawActionRow(286, w, "Добавить +10 000$", "add_money"))
+                    if (DrawStyledButton(new Rect(14, 258, w - 28, 28), "Обновить список лута для спавна"))
+                    {
+                        RefreshSpawnPrefabsList();
+                        PushToast("Спавнер", $"Найдено префабов: {_spawnPrefabs.Count}", true);
+                    }
+                    DrawSectionHeader(294, w, "Экономика и телепорт");
+                    if (DrawActionRow(312, w, "Добавить +10 000$", "add_money"))
                         RunAddMoney(10000);
-                    if (DrawActionRow(316, w, "Подрыв всех гранат", "grenade_boom"))
+                    if (DrawActionRow(342, w, "Подрыв всех гранат", "grenade_boom"))
                         RunGrenadeBoom();
-                    if (DrawActionRow(346, w, "Телепорт в лобби", "tp_lobby"))
+                    if (DrawActionRow(372, w, "Телепорт в лобби", "tp_lobby"))
                         RunTPLobby();
                 }
             }
@@ -847,7 +1085,7 @@ namespace RepoMenu
         }
         private void DrawCol4Media(int id)
         {
-            DrawCardFrame(_col4Rect, "Медиа и Стиль", ref _col4Collapsed, out bool close);
+            DrawCardFrame(_col4Rect, "\u041C\u0435\u0434\u0438\u0430", ref _col4Collapsed, out bool close);
             if (close) _isOpen = false;
             if (!_col4Collapsed)
             {
@@ -875,50 +1113,62 @@ namespace RepoMenu
                 GUI.Label(new Rect(textX, mediaBox.y + 26f, textW, 16f), string.IsNullOrEmpty(_nowPlayingArtist) ? "Системный плеер" : _nowPlayingArtist, _styleTrackSub);
                 DrawSectionHeader(122, w, "Воспроизведение и звук");
                 float btnW = (w - 36) / 3f;
-                if (DrawStyledButton(new Rect(14, 142, btnW, 28), "|<<"))
+                if (DrawRepoMediaButton(new Rect(14, 142, btnW, 28), "|<<", "media_prev"))
                 {
                     SendMediaKey(VK_MEDIA_PREV_TRACK);
                     PushToast("Медиа", "Предыдущий трек", true);
                 }
-                if (DrawStyledButton(new Rect(18 + btnW, 142, btnW, 28), ">||"))
+                if (DrawRepoMediaButton(new Rect(18 + btnW, 142, btnW, 28), ">||", "media_play"))
                 {
                     SendMediaKey(VK_MEDIA_PLAY_PAUSE);
                     PushToast("Медиа", "Пауза / Воспроизведение", true);
                 }
-                if (DrawStyledButton(new Rect(22 + btnW * 2f, 142, btnW, 28), ">>|"))
+                if (DrawRepoMediaButton(new Rect(22 + btnW * 2f, 142, btnW, 28), ">>|", "media_next"))
                 {
                     SendMediaKey(VK_MEDIA_NEXT_TRACK);
                     PushToast("Медиа", "Следующий трек", true);
                 }
-                if (DrawStyledButton(new Rect(14, 174, btnW, 26), "VOL -"))
+                if (DrawRepoMediaButton(new Rect(14, 174, btnW, 26), "VOL -", "media_vol_down"))
                 {
                     SendMediaKey(VK_VOLUME_DOWN);
                     PushToast("Громкость", "Тише", true);
                 }
-                if (DrawStyledButton(new Rect(18 + btnW, 174, btnW, 26), "MUTE"))
+                if (DrawRepoMediaButton(new Rect(18 + btnW, 174, btnW, 26), "MUTE", "media_mute"))
                 {
                     SendMediaKey(VK_VOLUME_MUTE);
                     PushToast("Громкость", "Звук Вкл / Выкл", false);
                 }
-                if (DrawStyledButton(new Rect(22 + btnW * 2f, 174, btnW, 26), "VOL +"))
+                if (DrawRepoMediaButton(new Rect(22 + btnW * 2f, 174, btnW, 26), "VOL +", "media_vol_up"))
                 {
                     SendMediaKey(VK_VOLUME_UP);
                     PushToast("Громкость", "Громче", true);
                 }
 
-                DrawSectionHeader(210, w, "Оформление меню");
+            }
+            GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
+        }
+
+        private void DrawStylePanel(int id)
+        {
+            DrawCardFrame(_stylePanelRect, "\u0421\u0442\u0438\u043B\u044C",
+                ref _stylePanelCollapsed, out bool close);
+            if (close) _isOpen = false;
+            if (!_stylePanelCollapsed)
+            {
+                float w = _stylePanelRect.width;
+                DrawSectionHeader(42, w, "\u041E\u0444\u043E\u0440\u043C\u043B\u0435\u043D\u0438\u0435 \u043C\u0435\u043D\u044E");
                     float prevOp = _menuOpacity;
-                    _menuOpacity = DrawSliderRow(230, w, "Прозрачность окон", _menuOpacity, 0.45f, 1.0f, "{0:P0}");
+                    _menuOpacity = DrawSliderRow(62, w, "\u041D\u0435\u043F\u0440\u043E\u0437\u0440\u0430\u0447\u043D\u043E\u0441\u0442\u044C \u043E\u043A\u043E\u043D", _menuOpacity, 0.45f, 1.0f, "{0:P0}");
                     if (!Mathf.Approximately(prevOp, _menuOpacity))
                     {
                         RebuildDynamicTextures();
                     }
 
-                    GUI.Label(new Rect(14, 264, w - 28, 16), "Цвет акцента", _styleTrackSub);
+                    GUI.Label(new Rect(14, 96, w - 28, 16), "Цвет акцента", _styleTrackSub);
                     float cBtnW = (w - 44f) / 5f;
                     for (int i = 0; i < 5; i++)
                     {
-                        Rect cRect = new Rect(14 + i * (cBtnW + 4f), 284f, cBtnW, 24f);
+                        Rect cRect = new Rect(14 + i * (cBtnW + 4f), 116f, cBtnW, 24f);
                         bool selected = (_accentColorIndex == i);
                         GUI.DrawTexture(cRect, selected ? _texCursor : _texBorder);
                         var swatchTex = MakeTex(AccentColors[i]);
@@ -934,15 +1184,10 @@ namespace RepoMenu
                         }
                     }
 
-                    if (DrawStyledButton(new Rect(14, 320, w - 28, 28), "Обновить список лута для спавна"))
-                    {
-                        RefreshSpawnPrefabsList();
-                        PushToast("Спавнер", $"Найдено префабов: {_spawnPrefabs.Count}", true);
-                    }
-                } // <-- ЗДЕСЬ ОСТАЁТСЯ ТОЛЬКО ОДНА СКОБКА ОТ if (!_col4Collapsed)
-
-                GUI.DragWindow(new Rect(0, 0, _col4Rect.width, 32));
+                    DrawMenuThemeButton(w);
             }
+            GUI.DragWindow(new Rect(0, 0, _stylePanelRect.width, 32));
+        }
 
 
         private void DrawSplashScreen()

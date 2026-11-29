@@ -24,6 +24,7 @@ namespace RepoMenu
         }
     }
 
+    [DefaultExecutionOrder(-300)]
     public partial class MenuController : MonoBehaviour
     {
         // Состояние меню, анимация и тема
@@ -228,8 +229,10 @@ namespace RepoMenu
 
         private void OnDestroy()
         {
+            RestoreRepoModalInput();
             SaveMainConfig();
             if (_fullbrightLight != null) UnityEngine.Object.Destroy(_fullbrightLight.gameObject);
+            RestoreNoFogCamera();
             StopMediaWatcher();
         }
 
@@ -248,6 +251,7 @@ namespace RepoMenu
                 {
                     $"opacity={_menuOpacity.ToString(ic)}",
                     $"accent={_accentColorIndex}",
+                    $"winter_theme={_winterTheme}",
                     $"god_mode={_godModeOn}",
                     $"inf_stamina={_infStaminaOn}",
                     $"speed_hack={_speedHackOn}",
@@ -285,6 +289,8 @@ $"col3={_col3Rect.x.ToString(ic)}|{_col3Rect.y.ToString(ic)}|{_col3Collapsed}",
 $"col4={_col4Rect.x.ToString(ic)}|{_col4Rect.y.ToString(ic)}|{_col4Collapsed}",
 $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
 };
+                lines.Add($"style_panel={_stylePanelRect.x.ToString(ic)}|{_stylePanelRect.y.ToString(ic)}|{_stylePanelCollapsed}");
+                lines.Add("hud_hidden=" + string.Join(",", _repoHudHidden.ToArray()));
                 File.WriteAllLines(_mainConfigPath, lines.ToArray());
                 _configDirty = false;
             }
@@ -295,7 +301,6 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
             try
             {
                 if (!File.Exists(_mainConfigPath)) return;
-                var ic = CultureInfo.InvariantCulture;
                 foreach (var line in File.ReadAllLines(_mainConfigPath))
                 {
                     int eq = line.IndexOf('=');
@@ -304,66 +309,103 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                     string val = line.Substring(eq + 1).Trim();
                     switch (key)
                     {
-                        case "opacity": float.TryParse(val, NumberStyles.Float, ic, out _menuOpacity); break;
-                        case "accent": int.TryParse(val, out _accentColorIndex); break;
-                        case "god_mode": bool.TryParse(val, out _godModeOn); break;
-                        case "inf_stamina": bool.TryParse(val, out _infStaminaOn); break;
-                        case "speed_hack": bool.TryParse(val, out _speedHackOn); break;
-                        case "speed_mult": float.TryParse(val, NumberStyles.Float, ic, out _speedMultiplier); break;
-                        case "super_jump": bool.TryParse(val, out _superJumpOn); break;
-                        case "jump_mult": float.TryParse(val, NumberStyles.Float, ic, out _jumpMultiplier); break;
-                        case "no_fall": bool.TryParse(val, out _noFallDamageOn); break;
-                        case "anti_ragdoll": bool.TryParse(val, out _antiRagdollOn); break;
-                        case "inf_battery": bool.TryParse(val, out _infBatteryOn); break;
-                        case "super_grab": bool.TryParse(val, out _superGrabOn); break;
-                        case "grab_range": float.TryParse(val, NumberStyles.Float, ic, out _grabRangeValue); break;
-                        case "custom_fov": bool.TryParse(val, out _customFovOn); break;
-                        case "fov_val": float.TryParse(val, NumberStyles.Float, ic, out _fovValue); break;
-                        case "no_fog": bool.TryParse(val, out _noFogOn); break;
-                        case "fullbright": bool.TryParse(val, out _fullbrightOn); break;
-                        case "no_shake": bool.TryParse(val, out _noShakeOn); break;
-                        case "ortho_cam": bool.TryParse(val, out _orthoCamOn); break;
-                        case "ortho_size": float.TryParse(val, NumberStyles.Float, ic, out _orthoSize); break;
-                        case "unbreakable": bool.TryParse(val, out _unbreakableLootOn); break;
-                        case "enemy_alert": bool.TryParse(val, out _enemyAlertOn); break;
-                        case "ping_zero": bool.TryParse(val, out _pingZeroOn); break;
-                        case "patch_share": bool.TryParse(val, out _patchShareOn); break;
-                        case "hadset_bypass": bool.TryParse(val, out _hadsetBypassOn); break;
-                        case "esp_players": bool.TryParse(val, out _espPlayersOn); break;
-                        case "esp_enemies": bool.TryParse(val, out _espEnemiesOn); break;
-                        case "esp_items": bool.TryParse(val, out _espItemsOn); break;
-                        case "esp_extract": bool.TryParse(val, out _espExtractionOn); break;
-                        case "esp_tracers": bool.TryParse(val, out _espTracersOn); break;
-                        case "esp_toploot": bool.TryParse(val, out _espTopLootOn); break;
-                        case "min_val": float.TryParse(val, NumberStyles.Float, ic, out _minItemValueFilter); break;
-                        case "top_bar": ParseWindowPos(val, ref _topBarRect, out _); break;
-                        case "col1": ParseWindowPos(val, ref _col1Rect, out _col1Collapsed); break;
-                        case "col2": ParseWindowPos(val, ref _col2Rect, out _col2Collapsed); break;
-                        case "col3": ParseWindowPos(val, ref _col3Rect, out _col3Collapsed); break;
-                        case "col4": ParseWindowPos(val, ref _col4Rect, out _col4Collapsed); break;
-                        case "active_hud": ParseWindowPos(val, ref _activeListRect, out _); break;
+                        case "style_panel": ParseWindowPos(val, ref _stylePanelRect, ref _stylePanelCollapsed); break;
+                        case "hud_hidden":
+                            _repoHudHidden.Clear();
+                            foreach (string id in val.Split(','))
+                                if (!string.IsNullOrWhiteSpace(id)) _repoHudHidden.Add(id.Trim());
+                            break;
+                        case "opacity": ReadConfigFloat(val, ref _menuOpacity); _menuOpacity = Mathf.Clamp(_menuOpacity, 0.45f, 1f); break;
+                        case "winter_theme":
+                            if (bool.TryParse(val, out bool winterTheme))
+                                _winterTheme = winterTheme;
+                            break;
+                        case "accent": ReadConfigAccent(val); break;
+                        case "god_mode": ReadConfigBool(val, ref _godModeOn); break;
+                        case "inf_stamina": ReadConfigBool(val, ref _infStaminaOn); break;
+                        case "speed_hack": ReadConfigBool(val, ref _speedHackOn); break;
+                        case "speed_mult": ReadConfigFloat(val, ref _speedMultiplier); break;
+                        case "super_jump": ReadConfigBool(val, ref _superJumpOn); break;
+                        case "jump_mult": ReadConfigFloat(val, ref _jumpMultiplier); break;
+                        case "no_fall": ReadConfigBool(val, ref _noFallDamageOn); break;
+                        case "anti_ragdoll": ReadConfigBool(val, ref _antiRagdollOn); break;
+                        case "inf_battery": ReadConfigBool(val, ref _infBatteryOn); break;
+                        case "super_grab": ReadConfigBool(val, ref _superGrabOn); break;
+                        case "grab_range": ReadConfigFloat(val, ref _grabRangeValue); break;
+                        case "custom_fov": ReadConfigBool(val, ref _customFovOn); break;
+                        case "fov_val": ReadConfigFloat(val, ref _fovValue); break;
+                        case "no_fog": ReadConfigBool(val, ref _noFogOn); break;
+                        case "fullbright": ReadConfigBool(val, ref _fullbrightOn); break;
+                        case "no_shake": ReadConfigBool(val, ref _noShakeOn); break;
+                        case "ortho_cam": ReadConfigBool(val, ref _orthoCamOn); break;
+                        case "ortho_size": ReadConfigFloat(val, ref _orthoSize); break;
+                        case "unbreakable": ReadConfigBool(val, ref _unbreakableLootOn); break;
+                        case "enemy_alert": ReadConfigBool(val, ref _enemyAlertOn); break;
+                        case "ping_zero": ReadConfigBool(val, ref _pingZeroOn); break;
+                        case "patch_share": ReadConfigBool(val, ref _patchShareOn); break;
+                        case "hadset_bypass": ReadConfigBool(val, ref _hadsetBypassOn); break;
+                        case "esp_players": ReadConfigBool(val, ref _espPlayersOn); break;
+                        case "esp_enemies": ReadConfigBool(val, ref _espEnemiesOn); break;
+                        case "esp_items": ReadConfigBool(val, ref _espItemsOn); break;
+                        case "esp_extract": ReadConfigBool(val, ref _espExtractionOn); break;
+                        case "esp_tracers": ReadConfigBool(val, ref _espTracersOn); break;
+                        case "esp_toploot": ReadConfigBool(val, ref _espTopLootOn); break;
+                        case "min_val": ReadConfigFloat(val, ref _minItemValueFilter); break;
+                        case "top_bar": ParseWindowPos(val, ref _topBarRect); break;
+                        case "col1": ParseWindowPos(val, ref _col1Rect, ref _col1Collapsed); break;
+                        case "col2": ParseWindowPos(val, ref _col2Rect, ref _col2Collapsed); break;
+                        case "col3": ParseWindowPos(val, ref _col3Rect, ref _col3Collapsed); break;
+                        case "col4": ParseWindowPos(val, ref _col4Rect, ref _col4Collapsed); break;
+                        case "active_hud": ParseWindowPos(val, ref _activeListRect); break;
                     }
                 }
             }
             catch { }
         }
-        private void ParseWindowPos(string raw, ref Rect targetRect, out bool collapsed)
+        private static bool TryReadConfigFloat(string raw, out float value)
         {
-            collapsed = false;
-            var ic = CultureInfo.InvariantCulture;
-            var tokens = raw.Split('|');
-            if (tokens.Length >= 2)
-            {
-                if (float.TryParse(tokens.FirstOrDefault(), NumberStyles.Float, ic, out float x))
-                    targetRect.x = Mathf.Clamp(x, 0f, Mathf.Max(100f, Screen.width - 100f));
-                if (float.TryParse(tokens.Skip(1).FirstOrDefault(), NumberStyles.Float, ic, out float y))
-                    targetRect.y = Mathf.Clamp(y, 0f, Mathf.Max(100f, Screen.height - 50f));
-            }
-            if (tokens.Length >= 3)
-            {
-                bool.TryParse(tokens.Skip(2).FirstOrDefault(), out collapsed);
-            }
+            return float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && !float.IsNaN(value) && !float.IsInfinity(value);
         }
+
+        private static void ReadConfigFloat(string raw, ref float target)
+        {
+            if (TryReadConfigFloat(raw, out float value))
+                target = value;
+        }
+
+        private static void ReadConfigBool(string raw, ref bool target)
+        {
+            if (bool.TryParse(raw, out bool value))
+                target = value;
+        }
+
+        private void ReadConfigAccent(string raw)
+        {
+            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+                && value >= 0 && value < AccentColors.Length)
+                _accentColorIndex = value;
+        }
+
+        private void ParseWindowPos(string raw, ref Rect targetRect, ref bool collapsed)
+        {
+            var tokens = raw.Split('|');
+            if (tokens.Length < 2) return;
+
+            if (TryReadConfigFloat(tokens[0], out float x))
+                targetRect.x = Mathf.Clamp(x, 0f, Mathf.Max(0f, Screen.width - 100f));
+            if (TryReadConfigFloat(tokens[1], out float y))
+                targetRect.y = Mathf.Clamp(y, 0f, Mathf.Max(0f, Screen.height - 50f));
+            if (tokens.Length >= 3)
+                ReadConfigBool(tokens[2], ref collapsed);
+        }
+
+        private void ParseWindowPos(string raw, ref Rect targetRect)
+        {
+            bool unused = false;
+            ParseWindowPos(raw, ref targetRect, ref unused);
+        }
+
         private void PushToast(string title, string subtitle, bool positive = true)
         {
             _statusMessage = $"{title}: {subtitle}";
@@ -430,6 +472,12 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
         {
             switch (id)
             {
+                case "media_prev": SendMediaKey(VK_MEDIA_PREV_TRACK); break;
+                case "media_play": SendMediaKey(VK_MEDIA_PLAY_PAUSE); break;
+                case "media_next": SendMediaKey(VK_MEDIA_NEXT_TRACK); break;
+                case "media_vol_down": SendMediaKey(VK_VOLUME_DOWN); break;
+                case "media_mute": SendMediaKey(VK_VOLUME_MUTE); break;
+                case "media_vol_up": SendMediaKey(VK_VOLUME_UP); break;
                 // Разовые действия
                 case "tp_items": RunTeleportAllItems(); break;
                 case "spawn_item": RunSpawnSelectedItem(); break;
@@ -475,6 +523,13 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
 
         private void Update()
         {
+            if (Input.GetKeyDown(KeyCode.Insert))
+            {
+                _isOpen = !_isOpen;
+                if (!_isOpen) _bindingTargetId = null;
+            }
+            UpdateRepoModalInput();
+            if (_isOpen) BlockGameInput();
             if (_splashStarted && !_splashFinished)
             {
                 _splashTimer -= Time.unscaledDeltaTime;
@@ -532,12 +587,6 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                 }
                 return;
             }
-            if (Input.GetKeyDown(KeyCode.Insert))
-            {
-                _isOpen = !_isOpen;
-                Cursor.visible = _isOpen;
-                Cursor.lockState = _isOpen ? CursorLockMode.None : CursorLockMode.Locked;
-            }
             foreach (var kv in _binds)
             {
                 if (kv.Value != KeyCode.None && Input.GetKeyDown(kv.Value))
@@ -562,12 +611,7 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
             if (_fullbrightOn) UpdateFullbright();
             if (_customFovOn) UpdateCustomFov();
             if (_orthoCamOn) UpdateOrthoCam();
-            if (_noFogOn) UpdateNoFog();
             if (_noShakeOn) UpdateNoShake();
-            if (_isOpen)
-            {
-                BlockGameInput();
-            }
             _cacheTimer += Time.unscaledDeltaTime;
             if (_cacheTimer >= 0.8f)
             {
@@ -575,6 +619,80 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                 RefreshSceneCache();
             }
         }
+        private readonly HashSet<Behaviour> _repoPausedSystems = new HashSet<Behaviour>();
+        private bool _repoModalActive;
+        private bool _repoCursorWasVisible;
+        private CursorLockMode _repoCursorWasLocked;
+        private float _repoNextModalScan;
+        private int _repoLastOpenFrame;
+        private Type _repoEventSystemType;
+
+        private void UpdateRepoModalInput()
+        {
+            if (!_isOpen)
+            {
+                if (!_repoModalActive) return;
+
+                // Do not dispatch the release of the menu's close click to the game.
+                if (Time.frameCount <= _repoLastOpenFrame + 1) return;
+                for (int i = 0; i < 3; i++)
+                    if (Input.GetMouseButton(i) || Input.GetMouseButtonUp(i)) return;
+
+                RestoreRepoModalInput();
+                return;
+            }
+
+            _repoLastOpenFrame = Time.frameCount;
+            if (!_repoModalActive)
+            {
+                _repoCursorWasVisible = Cursor.visible;
+                _repoCursorWasLocked = Cursor.lockState;
+                _repoModalActive = true;
+                _repoNextModalScan = 0f;
+            }
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            if (Time.unscaledTime < _repoNextModalScan) return;
+            _repoNextModalScan = Time.unscaledTime + 0.2f;
+
+            if (_repoEventSystemType == null)
+            {
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    _repoEventSystemType = asm.GetType("UnityEngine.EventSystems.EventSystem");
+                    if (_repoEventSystemType != null) break;
+                }
+            }
+
+            PauseRepoInputBehaviours(_repoEventSystemType);
+            PauseRepoInputBehaviours(_cameraAimType);
+        }
+
+        private void PauseRepoInputBehaviours(Type type)
+        {
+            if (type == null || !typeof(Behaviour).IsAssignableFrom(type)) return;
+            foreach (var obj in UnityEngine.Object.FindObjectsByType(type, FindObjectsSortMode.None))
+            {
+                var behaviour = obj as Behaviour;
+                if (behaviour == null || !behaviour.enabled) continue;
+                _repoPausedSystems.Add(behaviour);
+                behaviour.enabled = false;
+            }
+        }
+
+        private void RestoreRepoModalInput()
+        {
+            if (!_repoModalActive) return;
+            _repoModalActive = false;
+            foreach (var behaviour in _repoPausedSystems)
+                if (behaviour != null) behaviour.enabled = true;
+            _repoPausedSystems.Clear();
+            Cursor.lockState = _repoCursorWasLocked;
+            Cursor.visible = _repoCursorWasVisible;
+        }
+
         private void BlockGameInput()
         {
             var pc = PlayerController.instance;
@@ -606,6 +724,7 @@ $"active_hud={_activeListRect.x.ToString(ic)}|{_activeListRect.y.ToString(ic)}"
                 _cachedAvatars = UnityEngine.Object.FindObjectsByType(typeof(PlayerAvatar), FindObjectsSortMode.None) as PlayerAvatar[];
             }
             _cachedEnemies.Clear();
+            ResetEnemyBodyCache();
             _nearestEnemyDist = 999f;
             Transform meTr = PlayerController.instance != null ? PlayerController.instance.transform : Camera.main?.transform;
             if ((_espEnemiesOn || _freezeEnemiesOn || _enemyAlertOn) && _enemyType != null)
